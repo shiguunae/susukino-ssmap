@@ -28,6 +28,8 @@ button:disabled{opacity:.5;cursor:default}
 .bar{position:sticky;bottom:0;background:rgba(246,244,240,.96);padding:10px 0;display:flex;gap:8px;flex-wrap:wrap;border-top:1px solid var(--line);margin-top:8px}
 .msg{padding:10px 12px;border-radius:8px;margin-bottom:12px;font-size:14px}.msg.err{background:#fde2df;color:var(--ng)}.msg.info{background:#fff1d6;color:#7a4b00}.msg.good{background:#e0f2e7;color:var(--ok)}
 .sub{font-size:12px;color:var(--mute)}
+.must{background:#fff3b0;border:2px solid #e0a800;border-radius:10px;padding:2px 10px 10px}.must label{color:#7a4b00}.must input{background:#fffdf0;border-color:#e0a800}
+.must.same{background:#ffe0dc;border-color:#d93025}.must.same label::after{content:"　← 変更されていません";color:#b3261e;font-size:12px}
 </style></head><body>
 <header><b>SSMAP 店舗情報入力</b><small id="who"></small></header>
 <main id="app">読み込み中…</main>
@@ -58,7 +60,7 @@ ${CUR.status==="pending"?`<div class="msg info">承認待ちです。管理者�
 ${inp("heroTitle","店名","")}${inp("heroKana","ふりがな（カタカナ）","")}
 ${inp("heroSub","紹介文","2行にしたいときは改行できます",{ta:1})}</div>
 <div class="card"><h2>クーポン・料金</h2>
-${inp("couponMain","クーポン内容","例: ドリンク1杯無料")}<div class="row"><div>${inp("couponNote","クーポン条件","なければ空欄")}</div><div>${inp("couponExpiry","有効期限","例: 有効期限 2027年1月31日まで")}</div></div>
+${inp("couponMain","クーポン内容","例: ドリンク1杯無料")}<div class="row"><div>${inp("couponNote","クーポン条件","なければ空欄")}</div><div class="must">${inp("couponExpiry","★ 有効期限（次号に向けて必ず更新）","例: 有効期限 2027年1月31日まで")}</div></div>
 ${inp("budgetValue","予算目安","例: 4,000円～5,000円")}</div>
 <div class="card"><h2>お支払い・設備</h2>${pay("card","カード",pc)}${pay("emoney","電子マネー",pe)}${pay("qr","QRコード決済",pq)}
 <div class="row"><div>${inp("smokeText","喫煙可否","",{list:"smokes"})}</div><div>${inp("privateRoom","個室","",{list:"rooms"})}</div></div>
@@ -77,6 +79,9 @@ ${inp("hoursText","営業時間","例: 18:00～24:00（L.O.23:00）")}<div class
 $("#back").onclick=()=>{if(DIRTY&&!confirm("保存していない変更があります。戻りますか？"))return;home()};
 document.querySelectorAll("[data-k],[data-pay],[data-payd],[data-m],#address,#tel").forEach(e=>e.addEventListener("input",()=>DIRTY=true));
 const SRC={seatValue:["tag4"],closedText:["tag3"],smokeText:["tag2"],privateRoom:["tag5"]};
+const PUB_EXP=(CUR.published&&CUR.published.i18n&&CUR.published.i18n.ja.couponExpiry)||"";
+const chkExp=()=>{const e=document.querySelector("[data-k=couponExpiry]");if(e)e.closest(".must").classList.toggle("same",PUB_EXP!==""&&e.value.trim()===PUB_EXP.trim())};
+chkExp();document.querySelector("[data-k=couponExpiry]").addEventListener("input",chkExp);
 const upd=ks=>{const j=collect().ja,d=deriveTags(j);ks.forEach(k=>{const e=document.querySelector(`[data-k=${k}]`);if(e&&d[k])e.value=d[k]})};
 Object.keys(SRC).forEach(k=>{const e=document.querySelector(`[data-k=${k}]`);if(e)e.addEventListener("change",()=>upd(SRC[k]))});
 document.querySelectorAll("[data-pay],[data-payd]").forEach(e=>e.addEventListener("change",()=>upd(["tag1"])));
@@ -89,7 +94,9 @@ const mm=[];document.querySelectorAll("[data-m]").forEach(e=>{const[i,f]=e.datas
 return{...F,address:$("#address").value.trim(),tel:$("#tel").value.trim(),ja:j}}
 function note(t,c){$("#msg").innerHTML=t?`<div class="msg ${c}">${esc(t)}</div>`:""}
 async function save(quiet){try{const b=collect();await api("/api/store/"+CUR.id,{method:"PUT",body:JSON.stringify(b)});F=b;F.ja.menu=[...b.ja.menu];while(F.ja.menu.length<7)F.ja.menu.push({name:"",price:"",desc:""});DIRTY=false;CUR.status="draft";if(!quiet)note("下書きを保存しました。","good");return true}catch(e){note(e.message,"err");return false}}
-async function submit(){if(!confirm("この内容で承認に提出します。よろしいですか？"))return;
+async function submit(){const ex=document.querySelector("[data-k=couponExpiry]");const pe=(CUR.published&&CUR.published.i18n&&CUR.published.i18n.ja.couponExpiry)||"";
+if(ex&&pe&&ex.value.trim()===pe.trim()&&!confirm("【確認】クーポンの有効期限が、公開中の内容（"+pe+"）から変更されていません。\n次号に向けた更新は済んでいますか？\n\nこのまま提出する場合は「OK」を押してください。"))return;
+if(!confirm("この内容で承認に提出します。よろしいですか？"))return;
 const b=$("#submit");b.disabled=true;b.textContent="提出中…";
 try{if(!await save(true))return;await api(`/api/store/${CUR.id}/submit`,{method:"POST"});alert("承認に提出しました。管理者の確認をお待ちください。");home()}catch(e){note(e.message,"err")}finally{b.disabled=false;b.textContent="承認に提出する"}}
 async function upload(inp){const f=inp.files[0];if(!f)return;const k=inp.dataset.up;try{const blob=await resize(f);const r=await fetch(`/api/upload?store=${CUR.id}&kind=${k}`,{method:"POST",body:blob});const j=await r.json();if(!r.ok)throw new Error(j.error);F[k+"Image"]=j.path;{const im=$("#im-"+k);im.src="/"+j.path;im.style.visibility="visible"}DIRTY=true;note("写真をアップロードしました。「下書きを保存」を押すと反映されます。","info")}catch(e){note(e.message,"err")}}
