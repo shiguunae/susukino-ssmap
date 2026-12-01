@@ -22,7 +22,7 @@ table{width:100%;border-collapse:collapse;font-size:14px}th,td{border-bottom:1px
 <script>
 const $=s=>document.querySelector(s);const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const ST={none:"公開中",draft:"下書き",pending:"承認待ち",rejected:"差し戻し"};
-const LAB={heroTag:"ジャンル",heroEyebrow:"肩書",heroKana:"ふりがな",heroTitle:"店名",heroSub:"紹介文",budgetValue:"予算",areaValue:"エリア",seatValue:"席数",couponMain:"クーポン",couponNote:"クーポン条件",couponExpiry:"有効期限",addressText:"住所",hoursText:"営業時間",closedText:"定休日",cardText:"カード",emoneyText:"電子マネー",qrText:"QR決済",smokeText:"喫煙",halalText:"ハラール",tag1:"タグ1",tag2:"タグ2",tag3:"タグ3",tag4:"タグ4",tag5:"タグ5",menu:"メニュー"};
+const LAB={heroTag:"ジャンル",heroEyebrow:"肩書",heroKana:"ふりがな",heroTitle:"店名",heroSub:"紹介文",budgetValue:"予算",areaValue:"エリア",seatValue:"席数",couponMain:"クーポン",couponNote:"クーポン条件",couponExpiry:"有効期限",addressText:"住所",hoursText:"営業時間",closedText:"定休日",cardText:"カード",emoneyText:"電子マネー",qrText:"QR決済",smokeText:"喫煙",halalText:"ハラール",tag1:"タグ1",tag2:"タグ2",tag3:"タグ3",tag4:"タグ4",tag5:"タグ5",foodNote:"食事の注意書き",catchTitle:"キャッチコピー見出し（旧・ページ非表示）",catchBody:"キャッチコピー本文（旧・ページ非表示）",menu:"メニュー"};
 const LN={en:"英語","zh-Hant":"繁体字中国語",ko:"韓国語",th:"タイ語"};
 async function api(p,o={}){const r=await fetch(p,{...o,headers:o.body?{"content-type":"application/json"}:{}});const j=await r.json().catch(()=>({}));if(r.status===401){location.href="/login/?next=/admin/";return new Promise(()=>{})}if(!r.ok)throw new Error(j.error||("エラー "+r.status));return j}
 let TAB="pending",ME;
