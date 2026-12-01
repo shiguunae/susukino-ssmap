@@ -27,7 +27,7 @@ button:disabled{opacity:.5;cursor:default}
 .imgs img{width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:6px;background:#eee;display:block;margin-bottom:6px}
 .bar{position:sticky;bottom:0;background:rgba(246,244,240,.96);padding:10px 0;display:flex;gap:8px;flex-wrap:wrap;border-top:1px solid var(--line);margin-top:8px}
 .msg{padding:10px 12px;border-radius:8px;margin-bottom:12px;font-size:14px}.msg.err{background:#fde2df;color:var(--ng)}.msg.info{background:#fff1d6;color:#7a4b00}.msg.good{background:#e0f2e7;color:var(--ok)}
-.sub{font-size:12px;color:var(--mute)}
+.sub{font-size:12px;color:var(--mute)}.pub{color:#1a5fa8;text-decoration:none;white-space:nowrap}.pub:hover{text-decoration:underline}
 .must{background:#fff3b0;border:2px solid #e0a800;border-radius:10px;padding:2px 10px 10px}.must label{color:#7a4b00}.must input{background:#fffdf0;border-color:#e0a800}
 .must.same{background:#ffe0dc;border-color:#d93025}.must.same label::after{content:"　← 変更されていません";color:#b3261e;font-size:12px}
 </style></head><body>
@@ -41,7 +41,8 @@ let ME=null,CUR=null,F=null,DIRTY=false;
 async function api(p,o={}){const r=await fetch(p,{...o,headers:{...(o.body&&typeof o.body==="string"?{"content-type":"application/json"}:{}),...(o.headers||{})}});const j=await r.json().catch(()=>({}));if(r.status===401){location.href="/login/?next="+encodeURIComponent(location.pathname);return new Promise(()=>{})}if(!r.ok)throw new Error(j.error||("エラー "+r.status));return j}
 async function home(){CUR=null;DIRTY=false;try{ME=await api("/api/me")}catch(e){$("#app").innerHTML=`<div class="msg err">${esc(e.message)}</div>`;return}
 $("#who").innerHTML=esc(ME.email)+(ME.isAdmin?' ・ <a href="/admin/" style="color:#f0c27a">承認画面へ</a>':"")+' ・ <a href="#" id="lo" style="color:#f0c27a">ログアウト</a>';$("#lo").onclick=async e=>{e.preventDefault();await fetch("/api/logout",{method:"POST"});location.href="/login/"};
-const l=ME.stores;$("#app").innerHTML=`<div class="card"><h2>担当店舗</h2>${l.length?`<div class="list">${l.map(s=>`<div class="it" data-id="${esc(s.id)}"><div><b>${esc(s.title)}</b><div class="sub">${esc(s.id)}${s.note?` ／ <span style="color:var(--ng)">差し戻し: ${esc(s.note)}</span>`:""}</div></div><span class="badge b-${s.status}">${ST[s.status]||s.status}</span></div>`).join("")}</div>`:'<p>担当店舗がまだ登録されていません。管理者にご連絡ください。</p>'}</div>`;
+const l=ME.stores;$("#app").innerHTML=`<div class="card"><h2>担当店舗</h2>${l.length?`<div class="list">${l.map(s=>`<div class="it" data-id="${esc(s.id)}"><div><b>${esc(s.title)}</b><div class="sub">${esc(s.id)} ／ <a href="/${esc(s.id)}" target="_blank" rel="noopener" class="pub">公開中のページを見る ↗</a>${s.note?` ／ <span style="color:var(--ng)">差し戻し: ${esc(s.note)}</span>`:""}</div></div><span class="badge b-${s.status}">${ST[s.status]||s.status}</span></div>`).join("")}</div>`:'<p>担当店舗がまだ登録されていません。管理者にご連絡ください。</p>'}</div>`;
+document.querySelectorAll(".it a").forEach(a=>a.onclick=ev=>ev.stopPropagation());
 document.querySelectorAll(".it").forEach(e=>e.onclick=()=>edit(e.dataset.id))}
 const PAY=["可","利用不可","要確認"];
 function payParse(t){t=t||"";if(/要確認/.test(t))return["要確認",""];if(/利用不可|非対応/.test(t))return["利用不可",""];const m=t.match(/^可[（(](.*)[）)]$/);if(m)return["可",m[1]];if(/^可/.test(t))return["可",""];return[t?"可":"要確認",""]}
@@ -51,7 +52,7 @@ async function edit(id){try{const d=await api("/api/store/"+id);CUR=d;CUR.hasPub
 function render(){const j=F.ja;const pc=payParse(j.cardText),pe=payParse(j.emoneyText),pq=payParse(j.qrText);
 const pay=(n,lab,p)=>`<label>${lab}</label><div class="row3"><select data-pay="${n}">${PAY.map(x=>`<option ${x===p[0]?"selected":""}>${x}</option>`).join("")}</select><input type="text" data-payd="${n}" value="${esc(p[1])}" placeholder="使えるもの（例: VISA・Master・JCB）"></div>`;
 const lock=CUR.status==="pending"&&!ME.isAdmin;
-$("#app").innerHTML=`<p><button id="back">← 店舗一覧へ</button></p>
+$("#app").innerHTML=`<p><button id="back">← 店舗一覧へ</button> <a class="pub" href="/${esc(CUR.id)}" target="_blank" rel="noopener" style="margin-left:8px">公開中のページを見る ↗</a></p>
 ${CUR.status==="rejected"?`<div class="msg err"><b>差し戻されました:</b> ${esc(CUR.note)}</div>`:""}
 ${CUR.status==="pending"?`<div class="msg info">承認待ちです。管理者が確認するまでお待ちください。${lock?"（編集はできません）":""}</div>`:""}
 <div class="card"><h2>${esc(j.heroTitle||CUR.id)} <span class="sub">（ID: ${esc(CUR.id)}）</span></h2><div class="sub">日本語だけ入力してください。英語・中国語・韓国語・タイ語は、管理者が翻訳します。</div></div>
@@ -87,7 +88,7 @@ Object.keys(SRC).forEach(k=>{const e=document.querySelector(`[data-k=${k}]`);if(
 document.querySelectorAll("[data-pay],[data-payd]").forEach(e=>e.addEventListener("change",()=>upd(["tag1"])));
 document.querySelectorAll("[data-up]").forEach(e=>e.onchange=()=>upload(e));
 if($("#discard"))$("#discard").onclick=async()=>{if(!confirm("入力中の下書きを捨てて、公開中の内容から入力し直します。よろしいですか？"))return;try{await api(`/api/store/${CUR.id}/draft`,{method:"DELETE"});DIRTY=false;edit(CUR.id)}catch(e){note(e.message,"err")}};
-$("#save").onclick=()=>save();$("#submit").onclick=submit;$("#prev").onclick=async()=>{if(!await save(true))return;open(`/?id=${CUR.id}&draft=1`,"_blank")}}
+$("#save").onclick=()=>save();$("#submit").onclick=submit;$("#prev").onclick=async()=>{const hasDraft=CUR.status!=="none";if(!DIRTY&&!hasDraft&&CUR.hasPublished){open(`/${CUR.id}`,"_blank");return}if(DIRTY&&!await save(true))return;open(`/?id=${CUR.id}&draft=1`,"_blank")}}
 function collect(){const j={...F.ja};document.querySelectorAll("[data-k]").forEach(e=>j[e.dataset.k]=e.value.trim());
 for(const[n,k]of[["card","cardText"],["emoney","emoneyText"],["qr","qrText"]])j[k]=payJoin(document.querySelector(`[data-pay=${n}]`).value,document.querySelector(`[data-payd=${n}]`).value);
 const mm=[];document.querySelectorAll("[data-m]").forEach(e=>{const[i,f]=e.dataset.m.split(".");(mm[i]=mm[i]||{})[f]=e.value.trim()});j.menu=mm.filter(m=>m&&m.name);
