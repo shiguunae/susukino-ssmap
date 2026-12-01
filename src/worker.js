@@ -177,6 +177,17 @@ async function api(req, env, url, user, isAdmin) {
     await log(env, id, "下書き保存", user);
     return json({ ok: true, status: "draft" });
   }
+  if ((x = p.match(/^\/api\/store\/([^/]+)\/draft$/)) && m === "DELETE") {
+    const id = x[1];
+    if (!(await canEdit(env, user, id))) return json({ error: "この店舗の編集権限がありません。" }, 403);
+    const r = await env.DB.prepare("SELECT status, published FROM stores WHERE id=?").bind(id).first();
+    if (!r) return json({ error: "店舗が見つかりません。" }, 404);
+    if (r.status === "pending" && !isAdmin) return json({ error: "承認待ちのため破棄できません。" }, 409);
+    if (!r.published) return json({ error: "公開中の内容がないため、破棄できません。" }, 400);
+    await env.DB.prepare("UPDATE stores SET draft=NULL, status='none', note='', updated_by=?, updated_at=? WHERE id=?").bind(user, now(), id).run();
+    await log(env, id, "下書きを破棄", user);
+    return json({ ok: true });
+  }
   if ((x = p.match(/^\/api\/store\/([^/]+)\/submit$/)) && m === "POST") {
     const id = x[1];
     if (!(await canEdit(env, user, id))) return json({ error: "この店舗の編集権限がありません。" }, 403);
@@ -241,7 +252,7 @@ async function api(req, env, url, user, isAdmin) {
     if (body.i18n) d.i18n = body.i18n; // 翻訳の手直しを反映
     if (!d.i18n && r.published) {
       const pub = JSON.parse(r.published);
-      if (JSON.stringify(toStore(d, {}).i18n.ja) === JSON.stringify(pub.i18n.ja)) d.i18n = Object.fromEntries(["en", "zh-Hant", "ko", "th"].map((l) => [l, pub.i18n[l]]));
+      if (diffJa(pub.i18n.ja, toStore(d, {}).i18n.ja).length === 0) d.i18n = Object.fromEntries(["en", "zh-Hant", "ko", "th"].map((l) => [l, pub.i18n[l]]));
     }
     if (!d.i18n) return json({ error: "翻訳が未作成です。先に翻訳を取り込んでください。" }, 400);
     const ns = toStore(d, d.i18n);
@@ -270,7 +281,7 @@ async function api(req, env, url, user, isAdmin) {
       const d = JSON.parse(r.draft);
       if (d.i18n) continue;
       const ja = toStore(d, {}).i18n.ja;
-      if (r.published && JSON.stringify(ja) === JSON.stringify(JSON.parse(r.published).i18n.ja)) continue; // 日本語に変更なし
+      if (r.published && diffJa(JSON.parse(r.published).i18n.ja, ja).length === 0) continue; // 日本語に変更なし
       items[r.id] = ja;
     }
     const ids = Object.keys(items);
@@ -335,12 +346,12 @@ function sanitize(b, old) {
   const ja = {};
   const src = b.ja || {};
   for (const k of [...JA_KEYS, "privateRoom"]) ja[k] = str(src[k]);
-  ja.menu = (Array.isArray(src.menu) ? src.menu : []).slice(0, 12).map((m) => ({ name: str(m.name, 200), price: str(m.price, 100), desc: str(m.desc, 300) }));
+  ja.menu = (Array.isArray(src.menu) ? src.menu : []).slice(0, 12).map((m) => ({ name: str(m.name, 200), price: str(m.price, 100), desc: str(m.desc, 300), badge: str(m.badge, 12) }));
   const img = (v) => (/^images\/[A-Za-z0-9_\-.]+$/.test(v || "") ? v : "");
   return {
     tel: str(b.tel, 40), address: str(b.address, 300), mapDestination: str(b.mapDestination, 300),
     heroImage: img(b.heroImage), menuImage: img(b.menuImage), interiorImage: img(b.interiorImage),
-    accessNote: b.accessNote || false, is24h: !!b.is24h, autoTags: b.autoTags !== false, ja,
+    accessNote: b.accessNote || false, is24h: !!b.is24h, ja,
     i18n: old && old.i18n && JSON.stringify(old.ja) === JSON.stringify(ja) ? old.i18n : undefined,
   };
 }

@@ -4,12 +4,11 @@ export const UNKNOWN = "要確認（お問い合わせください）";
 
 const ST_KEYS = ["heroTag","heroEyebrow","heroKana","heroTitle","heroSub","budgetValue","areaValue","seatValue",
   "couponMain","couponNote","couponExpiry","addressText","hoursText","closedText","cardText","emoneyText","qrText",
-  "smokeText","halalText","tag1","tag2","tag3","tag4","tag5"];
+  "smokeText","halalText","tag1","tag2","tag3","tag4","tag5","foodNote","catchTitle","catchBody"];
 export const JA_KEYS = ST_KEYS;
 
 export function derive(ja, top) {
   const j = { ...ja };
-  if (top.autoTags !== false) for (const k of ["tag1", "tag2", "tag3", "tag4", "tag5"]) j[k] = "";
   const isOk = (t) => /^可/.test(t || "");
   const isNg = (t) => /利用不可|非対応/.test(t || "");
   const unk = (t) => !t || /要確認/.test(t);
@@ -37,7 +36,7 @@ export function derive(ja, top) {
     else j.tag3 = c.replace(/曜日/g, "曜").replace(/定休日?$/, "") + (/休$/.test(c) ? "" : "休");
   }
   if (!j.tag4) {
-    const m = (j.seatValue || "").match(/(\d+)/);
+    const m = (j.seatValue || "").match(/全\s*(\d+)\s*席/) || (j.seatValue || "").match(/(\d+)/);
     j.tag4 = m ? "全" + m[1] + "席" : (j.seatValue || "");
   }
   if (!j.tag5) j.tag5 = j.privateRoom || "";
@@ -45,6 +44,7 @@ export function derive(ja, top) {
   j.menu = (j.menu || []).filter((m) => m && (m.name || "").trim()).map((m) => {
     const o = { name: m.name.trim(), price: (m.price || "").trim() };
     if ((m.desc || "").trim()) o.desc = m.desc.trim();
+    if ((m.badge || "").trim()) o.badge = m.badge.trim();
     return o;
   });
   return j;
@@ -82,8 +82,9 @@ export function diffJa(a, b) {
   const out = [];
   const keys = new Set([...JA_KEYS, "menu"]);
   for (const k of keys) {
-    const x = k === "menu" ? JSON.stringify((a && a.menu) || []) : (a && a[k]) || "";
-    const y = k === "menu" ? JSON.stringify((b && b.menu) || []) : (b && b[k]) || "";
+    const nm = (l) => JSON.stringify((l || []).map((m) => ({ name: (m.name || "").trim(), price: (m.price || "").trim(), desc: (m.desc || "").trim(), badge: (m.badge || "").trim() })));
+    const x = k === "menu" ? nm(a && a.menu) : (a && a[k]) || "";
+    const y = k === "menu" ? nm(b && b.menu) : (b && b[k]) || "";
     if (x !== y) out.push(k);
   }
   return out;
@@ -93,7 +94,7 @@ export function diffJa(a, b) {
 const GUIDE = `あなたは日本の繁華街「すすきの」の飲食店ガイドの翻訳者です。日本語の店舗情報(JSON)を、英語(en)・繁体字中国語(zh-Hant)・韓国語(ko)・タイ語(th)に翻訳します。
 
 ルール:
-- 出力はJSONのみ。形式は {"en":{...},"zh-Hant":{...},"ko":{...},"th":{...}}。各言語のオブジェクトは、入力と同じキーを全て持つこと。menuは入力と同じ件数・同じ順序の配列で、各要素は {name, price} (入力にdescがあれば desc も) 。
+- 出力はJSONのみ。形式は {"en":{...},"zh-Hant":{...},"ko":{...},"th":{...}}。各言語のオブジェクトは、入力と同じキーを全て持つこと。menuは入力と同じ件数・同じ順序の配列で、各要素は {name, price} (入力にdesc・badgeがあれば、それも同じキーで) 。badgeはメニューカードに付ける1〜3文字ほどの短い札(例: 「生」→en "Raw")で、各言語でも短く訳す。
 - 値が空文字のキーは空文字のまま返す。「要確認（お問い合わせください）」は、en: "Please inquire directly" / zh-Hant: "請直接洽詢店家" / ko: "매장에 직접 문의해 주세요" / th: "กรุณาสอบถามร้านโดยตรง" とする。
 - 価格は「¥1,200」形式。「1,200円～」は en "From ¥1,200" / zh-Hant "¥1,200起" / ko "¥1,200~" / th "เริ่มต้น ¥1,200"。範囲は en "¥4,000–5,000" / zh-Hant "4,000～5,000円" / ko "4,000엔~5,000엔" / th "¥4,000-5,000"。
 - heroKana(ふりがな): en/zh-Hant/th はローマ字(例 "Wadaidokoro Yashiki")、ko はハングル。店名(heroTitle)は、英数字の屋号はそのまま、日本語の屋号は en=ローマ字(または自然な英訳)、zh-Hant=漢字を繁体字に、ko=ハングル表記、th=タイ文字表記。支店名(すすきの本店 等)も翻訳する。
@@ -141,6 +142,7 @@ export function checkTranslation(out, ja) {
     out[l].menu = mm.map((x, i) => {
       const o = { name: String(x.name || ""), price: String(x.price || "") };
       if (payload.menu[i].desc) o.desc = String(x.desc || "");
+      if (payload.menu[i].badge) o.badge = String(x.badge || payload.menu[i].badge);
       return o;
     });
     for (const k of Object.keys(out[l])) if (k !== "menu" && !JA_KEYS.includes(k)) delete out[l][k];
