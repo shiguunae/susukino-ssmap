@@ -166,6 +166,31 @@ async function sheetBackup(env, reason) {
     res = { ok: t.trim() === "ok", msg: t.trim() === "ok" ? "" : "受け口の応答: " + t.slice(0, 100) };
   } catch (e) { res = { ok: false, msg: String(e.message || e).slice(0, 200) }; }
   await env.DB.prepare("INSERT INTO settings (k,v) VALUES ('sheetbackup',?) ON CONFLICT(k) DO UPDATE SET v=excluded.v").bind(JSON.stringify({ at: now(), reason, ...res })).run();
+  try { await imageBackup(env); } catch (e) { /* 写真の失敗は文字データの結果に影響させない */ }
+  return res;
+}
+
+// アップロード写真をGoogleドライブへ（未保存の分だけ、少しずつ）
+async function imageBackup(env) {
+  if (!env.BACKUP_URL || !env.BACKUP_TOKEN) return { skipped: true };
+  const rowS = await env.DB.prepare("SELECT v FROM settings WHERE k='imgdone'").first();
+  const done = new Set(rowS ? JSON.parse(rowS.v) : []);
+  const all = (await env.DB.prepare("SELECT key FROM images ORDER BY created_at").all()).results.map((r) => r.key);
+  const todo = all.filter((k) => !done.has(k));
+  let sent = 0, err = "";
+  try {
+    for (let n = 0; n < 4 && sent < todo.length; n++) {
+      const batch = [];
+      for (const k of todo.slice(sent, sent + 6)) { const r = await env.DB.prepare("SELECT data FROM images WHERE key=?").bind(k).first(); if (r) batch.push({ key: k, data: r.data }); }
+      const r = await fetch(env.BACKUP_URL, { method: "POST", headers: { "content-type": "text/plain" }, body: JSON.stringify({ token: env.BACKUP_TOKEN, images: batch }), redirect: "follow" });
+      if ((await r.text()).trim() !== "ok") { err = "受け口が写真を受け付けませんでした（Apps Scriptの更新・再デプロイを確認してください）"; break; }
+      for (const b of batch) done.add(b.key);
+      sent += 6;
+    }
+  } catch (e) { err = String(e.message || e).slice(0, 200); }
+  await env.DB.prepare("INSERT INTO settings (k,v) VALUES ('imgdone',?) ON CONFLICT(k) DO UPDATE SET v=excluded.v").bind(JSON.stringify([...done])).run();
+  const res = { total: all.length, saved: all.filter((k) => done.has(k)).length, err };
+  await env.DB.prepare("INSERT INTO settings (k,v) VALUES ('imgbackup',?) ON CONFLICT(k) DO UPDATE SET v=excluded.v").bind(JSON.stringify({ at: now(), ...res })).run();
   return res;
 }
 
@@ -223,6 +248,7 @@ export default {
     if (!env.DB) return;
     await init(env);
     if (new Date().getUTCHours() === 18) await sheetBackup(env, "毎日の定期バックアップ"); // 日本時間 3時台
+    else await imageBackup(env).catch(() => {}); // 毎時: 未保存の写真があれば少しずつ保存
     const st = await getSettings(env);
     if (st.autoApply && st.deliveryDate && todayJst() >= st.deliveryDate && st.lastAppliedFor !== st.deliveryDate) {
       try { await applyNext(env, "自動（次号納本日）"); } catch (e) { await log(env, "*", "自動反映に失敗", "システム", String(e.message || e)); }
@@ -424,7 +450,8 @@ async function api(req, env, url, user, isAdmin) {
   }
   if (p === "/api/admin/settings" && m === "GET") {
     const sb = await env.DB.prepare("SELECT v FROM settings WHERE k='sheetbackup'").first();
-    return json({ configured: !!(env.BACKUP_URL && env.BACKUP_TOKEN), sheetbackup: sb ? JSON.parse(sb.v) : null, settings: await getSettings(env), today: todayJst(), backups: (await env.DB.prepare("SELECT id, at, label FROM backups ORDER BY id DESC").all()).results });
+    const ib = await env.DB.prepare("SELECT v FROM settings WHERE k='imgbackup'").first();
+    return json({ imgbackup: ib ? JSON.parse(ib.v) : null, configured: !!(env.BACKUP_URL && env.BACKUP_TOKEN), sheetbackup: sb ? JSON.parse(sb.v) : null, settings: await getSettings(env), today: todayJst(), backups: (await env.DB.prepare("SELECT id, at, label FROM backups ORDER BY id DESC").all()).results });
   }
   if (p === "/api/admin/settings" && m === "PUT") {
     const b = await req.json().catch(() => ({}));

@@ -6,6 +6,16 @@ function doPost(e) {
   const d = JSON.parse(e.postData.contents);
   if (d.token !== TOKEN) return ContentService.createTextOutput("ng");
   const ss = SpreadsheetApp.getActiveSpreadsheet();
+  if (d.images) { // アップロードされた写真をGoogleドライブに保存
+    const it = DriveApp.getFoldersByName("SSMAP写真バックアップ");
+    const folder = it.hasNext() ? it.next() : DriveApp.createFolder("SSMAP写真バックアップ");
+    for (const im of d.images) {
+      const fname = im.key.replace(/\//g, "_");
+      if (folder.getFilesByName(fname).hasNext()) continue;
+      folder.createFile(Utilities.newBlob(Utilities.base64Decode(im.data), "image/jpeg", fname));
+    }
+    return ContentService.createTextOutput("ok");
+  }
   for (const name of Object.keys(d.sheets)) {
     const rows = d.sheets[name];
     let sh = ss.getSheetByName(name) || ss.insertSheet(name);
