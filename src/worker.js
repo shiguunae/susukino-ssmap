@@ -118,6 +118,7 @@ async function publishNow(env, id, actor, bodyI18n, action) {
   await env.DB.prepare("UPDATE stores SET published=?, draft=NULL, status='none', note='', timing='', updated_by=?, updated_at=? WHERE id=?").bind(JSON.stringify(ns), actor, now(), id).run();
   if (!pub) { const c = await env.DB.prepare("SELECT created_by FROM stores WHERE id=?").bind(id).first(); await addToStaff(env, c && c.created_by, id); }
   await log(env, id, action || "承認・公開", actor);
+  await sheetBackup(env, "公開: " + id);
 }
 
 async function addToStaff(env, email, id) {
@@ -136,6 +137,36 @@ function resolveI18n(d, pub, bodyI18n) {
   if (d.i18n) return d.i18n;
   if (pub && diffJa(pub.i18n.ja, toStore(d, {}).i18n.ja).length === 0) return Object.fromEntries(["en", "zh-Hant", "ko", "th"].map((l) => [l, pub.i18n[l]]));
   return null;
+}
+
+// ---------- スプレッドシートへのバックアップ（Apps Script経由） ----------
+async function sheetBackup(env, reason) {
+  if (!env.BACKUP_URL || !env.BACKUP_TOKEN) return { skipped: true };
+  let res;
+  try {
+    const rs = await env.DB.prepare("SELECT id, published FROM stores WHERE published IS NOT NULL ORDER BY sort, id").all();
+    const all = {}; for (const r of rs.results) all[r.id] = JSON.parse(r.published);
+    const top = ["tel", "address", "mapDestination", "heroImage", "menuImage", "interiorImage"];
+    const sheets = {};
+    const names = { ja: "日本語", en: "English", "zh-Hant": "繁體中文", ko: "한국어", th: "ไทย" };
+    for (const l of LANGS5) {
+      const rows = [["id", ...top, ...JA_KEYS, "menu"]];
+      for (const [id, s] of Object.entries(all)) {
+        const t = s.i18n[l] || {};
+        rows.push([id, ...top.map((k) => String(s[k] || "")), ...JA_KEYS.map((k) => String(t[k] ?? "")), (t.menu || []).map((m) => [m.name, m.price, m.desc || "", m.badge || ""].join(" / ")).join("\n")]);
+      }
+      sheets[names[l]] = rows;
+    }
+    // 復旧用: 全データのJSONを小分けにして保存
+    const j = JSON.stringify(all), chunks = [["復旧用データ（編集しないでください）"]];
+    for (let i = 0; i < j.length; i += 40000) chunks.push([j.slice(i, i + 40000)]);
+    sheets["復旧用JSON"] = chunks;
+    const r = await fetch(env.BACKUP_URL, { method: "POST", headers: { "content-type": "text/plain" }, body: JSON.stringify({ token: env.BACKUP_TOKEN, reason, count: Object.keys(all).length, sheets }), redirect: "follow" });
+    const t = await r.text();
+    res = { ok: t.trim() === "ok", msg: t.trim() === "ok" ? "" : "受け口の応答: " + t.slice(0, 100) };
+  } catch (e) { res = { ok: false, msg: String(e.message || e).slice(0, 200) }; }
+  await env.DB.prepare("INSERT INTO settings (k,v) VALUES ('sheetbackup',?) ON CONFLICT(k) DO UPDATE SET v=excluded.v").bind(JSON.stringify({ at: now(), reason, ...res })).run();
+  return res;
 }
 
 // 次号の一括反映: 予約済みの更新を公開し、全店舗のクーポン有効期限をまとめて変更
@@ -165,6 +196,7 @@ async function applyNext(env, actor) {
   for (let i = 0; i < stmts.length; i += 25) await env.DB.batch(stmts.slice(i, i + 25));
   await saveSettings(env, { ...st, currentExpiry: st.expiryDate, lastAppliedFor: st.deliveryDate, appliedAt: now() });
   await log(env, "*", "次号の一括反映", actor, `更新${applied}件 / 有効期限を${expUpdated}店舗で変更 → ${exp.ja}`);
+  await sheetBackup(env, "次号の一括反映");
   return { applied, expUpdated, expiry: exp.ja };
 }
 
@@ -190,6 +222,7 @@ export default {
   async scheduled(event, env, ctx) {
     if (!env.DB) return;
     await init(env);
+    if (new Date().getUTCHours() === 18) await sheetBackup(env, "毎日の定期バックアップ"); // 日本時間 3時台
     const st = await getSettings(env);
     if (st.autoApply && st.deliveryDate && todayJst() >= st.deliveryDate && st.lastAppliedFor !== st.deliveryDate) {
       try { await applyNext(env, "自動（次号納本日）"); } catch (e) { await log(env, "*", "自動反映に失敗", "システム", String(e.message || e)); }
@@ -389,7 +422,10 @@ async function api(req, env, url, user, isAdmin) {
     await log(env, x[1], "予約を取り消し（承認待ちに戻す）", user);
     return json({ ok: true });
   }
-  if (p === "/api/admin/settings" && m === "GET") return json({ settings: await getSettings(env), today: todayJst(), backups: (await env.DB.prepare("SELECT id, at, label FROM backups ORDER BY id DESC").all()).results });
+  if (p === "/api/admin/settings" && m === "GET") {
+    const sb = await env.DB.prepare("SELECT v FROM settings WHERE k='sheetbackup'").first();
+    return json({ configured: !!(env.BACKUP_URL && env.BACKUP_TOKEN), sheetbackup: sb ? JSON.parse(sb.v) : null, settings: await getSettings(env), today: todayJst(), backups: (await env.DB.prepare("SELECT id, at, label FROM backups ORDER BY id DESC").all()).results });
+  }
   if (p === "/api/admin/settings" && m === "PUT") {
     const b = await req.json().catch(() => ({}));
     const st = await getSettings(env);
@@ -399,6 +435,7 @@ async function api(req, env, url, user, isAdmin) {
     await log(env, "*", "次号の設定を変更", user, `納本日 ${b.deliveryDate} / 期限 ${b.expiryDate} / 自動 ${b.autoApply ? "ON" : "OFF"}`);
     return json({ ok: true });
   }
+  if (p === "/api/admin/sheet-backup" && m === "POST") return json({ ok: true, ...(await sheetBackup(env, "手動")) });
   if (p === "/api/admin/apply-next" && m === "POST") {
     try { return json({ ok: true, ...(await applyNext(env, user)) }); } catch (e) { return json({ error: e.message }, 400); }
   }

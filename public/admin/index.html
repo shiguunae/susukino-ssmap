@@ -68,7 +68,7 @@ $("#app").innerHTML=`<div class="card"><h2>担当者</h2><div class="sub">担当
 document.querySelectorAll("[data-e]").forEach(b=>b.onclick=()=>{$("#se").value=b.dataset.e;$("#sn").value=b.dataset.n;$("#ss").value=b.dataset.s;scrollTo(0,document.body.scrollHeight)});
 document.querySelectorAll("[data-d]").forEach(b=>b.onclick=async()=>{if(confirm(b.dataset.d+" を削除します。"))try{await api("/api/admin/staff?email="+encodeURIComponent(b.dataset.d),{method:"DELETE"});staff()}catch(e){alert(e.message)}});
 $("#sv").onclick=async()=>{try{await api("/api/admin/staff",{method:"PUT",body:JSON.stringify({email:$("#se").value,name:$("#sn").value,stores:$("#ss").value,password:$("#sp").value})});staff()}catch(e){$("#msg").innerHTML=`<div class="msg err">${esc(e.message)}</div>`}}}
-async function nextTab(){const[{settings:st,today,backups},{stores}]=await Promise.all([api("/api/admin/settings"),api("/api/admin/overview")]);
+async function nextTab(){const[{settings:st,today,backups,configured,sheetbackup:sb},{stores}]=await Promise.all([api("/api/admin/settings"),api("/api/admin/overview")]);
 const sc=stores.filter(x=>x.status==="scheduled"),pe=stores.filter(x=>x.status==="pending"&&x.timing==="next");
 const due=st.deliveryDate&&today>=st.deliveryDate&&st.lastAppliedFor!==st.deliveryDate;
 $("#app").innerHTML=`<div class="card"><h2>次号の更新（納本日の一括反映）</h2>
@@ -77,8 +77,10 @@ ${due?'<div class="msg err"><b>納本日になりました。まだ一括反映�
 <p><button class="ok" id="sv">設定を保存</button> <span class="sub">今日: ${esc(today)}${st.appliedAt?" ／ 前回の一括反映: "+esc(st.appliedAt.replace("T"," ").slice(0,16))+"（納本日 "+esc(st.lastAppliedFor)+"）":""}</span></p><div id="msg"></div></div>
 <div class="card"><h2>予約中の更新（${sc.length}件）</h2>${sc.length?`<table>${sc.map(x=>`<tr><td><b>${esc(x.title)}</b><div class="sub">${esc(x.id)}${x.isNew?" ／ 新規掲載":""}</div></td><td><button data-r="${esc(x.id)}">見る</button></td></tr>`).join("")}</table>`:"<p>予約中の更新はありません。</p>"}${pe.length?`<div class="msg info">「次号納本日に更新」を希望した承認待ちが${pe.length}件あります（${pe.map(x=>esc(x.title)).join("、")}）。承認待ちタブで確認してください。</div>`:""}</div>
 <div class="card"><h2>一括反映（手動）</h2><div class="sub">予約中の更新を公開し、全店舗のクーポン有効期限を上の「次号のクーポン有効期限」に変更します。実行前に自動でバックアップを取ります。</div><p><button class="ok" id="ap">今すぐ一括反映する</button></p>
+<h2 style="margin-top:12px">スプレッドシートへの自動バックアップ</h2>${configured?`<div class="sub">公開のたび・一括反映のたび・毎日夜中に、全店舗の文字データをスプレッドシートへ書き出します。</div><p>${sb?(sb.ok?`✅ 最終: ${esc(sb.at.replace("T"," ").slice(0,16))}（${esc(sb.reason)}）`:`<span style="color:#b3261e">⚠ 前回失敗: ${esc(sb.msg)}</span>`):"まだ実行されていません。"} <button id="sb">今すぐバックアップ</button></p>`:'<div class="msg info">未設定です。SETUP.md の手順で BACKUP_URL と BACKUP_TOKEN を設定すると有効になります。</div>'}
 <h2 style="margin-top:12px">バックアップ</h2><p><a href="/api/admin/export">現在の全店舗データをダウンロード</a></p>${backups.length?`<table>${backups.map(b=>`<tr><td>${esc(b.at.replace("T"," ").slice(0,16))}</td><td>${esc(b.label)}</td><td><a href="/api/admin/backup/${b.id}">ダウンロード</a></td></tr>`).join("")}</table>`:""}</div>`;
 document.querySelectorAll("[data-r]").forEach(b=>b.onclick=()=>review(b.dataset.r));
+if($("#sb"))$("#sb").onclick=async()=>{$("#sb").disabled=true;try{const r=await api("/api/admin/sheet-backup",{method:"POST"});alert(r.ok?"バックアップしました。":"失敗しました: "+(r.msg||""))}catch(e){alert(e.message)}nextTab()};
 const body=()=>({deliveryDate:$("#dd").value,expiryDate:$("#ed").value,currentExpiry:$("#cd").value,autoApply:$("#au").checked});
 $("#sv").onclick=async()=>{try{await api("/api/admin/settings",{method:"PUT",body:JSON.stringify(body())});$("#msg").innerHTML='<div class="msg good">保存しました。</div>'}catch(e){$("#msg").innerHTML=`<div class="msg err">${esc(e.message)}</div>`}};
 $("#ap").onclick=async()=>{if(!$("#ed").value){alert("次号のクーポン有効期限を入力して保存してください。");return}
