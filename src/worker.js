@@ -1,5 +1,5 @@
 import seed from "./seed.json";
-import { toStore, validateForSubmit, diffJa, translate, checkTranslation, requestText, JA_KEYS } from "./lib.js";
+import { toStore, validateForSubmit, diffJa, translate, checkTranslation, requestText, expiryStrings, JA_KEYS } from "./lib.js";
 
 const json = (o, s = 200, h = {}) => new Response(JSON.stringify(o), { status: s, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...h } });
 const js = (code, h = {}) => new Response(code, { headers: { "content-type": "application/javascript; charset=utf-8", ...h } });
@@ -67,7 +67,13 @@ async function init(env) {
     env.DB.prepare("CREATE TABLE IF NOT EXISTS attempts (email TEXT PRIMARY KEY, n INTEGER, at INTEGER)"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS history (id INTEGER PRIMARY KEY AUTOINCREMENT, store_id TEXT, action TEXT, actor TEXT, at TEXT, detail TEXT)"),
   ]);
-  try { await env.DB.prepare("ALTER TABLE staff ADD COLUMN pw TEXT DEFAULT ''").run(); } catch (e) { /* すでにある */ }
+  await env.DB.batch([
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS settings (k TEXT PRIMARY KEY, v TEXT)"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS backups (id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT, label TEXT, data TEXT)"),
+  ]);
+  for (const sql of ["ALTER TABLE staff ADD COLUMN pw TEXT DEFAULT ''", "ALTER TABLE stores ADD COLUMN timing TEXT DEFAULT ''", "ALTER TABLE stores ADD COLUMN created_by TEXT DEFAULT ''"]) {
+    try { await env.DB.prepare(sql).run(); } catch (e) { /* すでにある */ }
+  }
   const c = await env.DB.prepare("SELECT COUNT(*) n FROM stores").first();
   if (!c.n) {
     const ids = Object.keys(seed);
@@ -78,6 +84,90 @@ async function init(env) {
 }
 const log = (env, id, action, actor, detail) => env.DB.prepare("INSERT INTO history (store_id,action,actor,at,detail) VALUES (?,?,?,?,?)").bind(id, action, actor, now(), detail || "").run();
 
+// ---------- 設定（次号納本日・クーポン有効期限） ----------
+const LANGS5 = ["ja", "en", "zh-Hant", "ko", "th"];
+async function getSettings(env) {
+  const r = await env.DB.prepare("SELECT v FROM settings WHERE k='main'").first();
+  const s = r ? JSON.parse(r.v) : {};
+  return { deliveryDate: "", expiryDate: "", autoApply: false, currentExpiry: "", lastAppliedFor: "", appliedAt: "", ...s };
+}
+async function saveSettings(env, s) {
+  await env.DB.prepare("INSERT INTO settings (k,v) VALUES ('main',?) ON CONFLICT(k) DO UPDATE SET v=excluded.v").bind(JSON.stringify(s)).run();
+}
+const todayJst = () => new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
+
+// 公開する直前の仕上げ: クーポン有効期限は、公開中の値を引き継ぐ（新規店舗は「今号の期限」）
+function finalize(ns, pub, st) {
+  const cur = st.currentExpiry ? expiryStrings(st.currentExpiry) : null;
+  for (const l of LANGS5) {
+    if (!ns.i18n[l]) continue;
+    ns.i18n[l].couponExpiry = pub ? (pub.i18n[l]?.couponExpiry || "") : (cur ? cur[l] : "");
+  }
+  return ns;
+}
+
+async function publishNow(env, id, actor, bodyI18n, action) {
+  const r = await env.DB.prepare("SELECT draft, published FROM stores WHERE id=?").bind(id).first();
+  if (!r || !r.draft) throw new Error("下書きがありません。");
+  const d = JSON.parse(r.draft);
+  const pub = r.published ? JSON.parse(r.published) : null;
+  d.i18n = resolveI18n(d, pub, bodyI18n);
+  if (!d.i18n) throw new Error("翻訳が未作成です。先に翻訳を取り込んでください。");
+  const st = await getSettings(env);
+  const ns = finalize(toStore(d, d.i18n), pub, st);
+  await env.DB.prepare("UPDATE stores SET published=?, draft=NULL, status='none', note='', timing='', updated_by=?, updated_at=? WHERE id=?").bind(JSON.stringify(ns), actor, now(), id).run();
+  if (!pub) { const c = await env.DB.prepare("SELECT created_by FROM stores WHERE id=?").bind(id).first(); await addToStaff(env, c && c.created_by, id); }
+  await log(env, id, action || "承認・公開", actor);
+}
+
+async function addToStaff(env, email, id) {
+  if (!email) return;
+  const r = await env.DB.prepare("SELECT stores FROM staff WHERE email=?").bind(email).first();
+  if (!r) return;
+  const l = (r.stores || "").split(",").map((s) => s.trim()).filter(Boolean);
+  if (l.includes("*") || l.includes(id)) return;
+  l.push(id);
+  await env.DB.prepare("UPDATE staff SET stores=? WHERE email=?").bind(l.join(","), email).run();
+}
+
+// 翻訳の用意（手直し > 取り込み済み > 公開中の翻訳）
+function resolveI18n(d, pub, bodyI18n) {
+  if (bodyI18n) return bodyI18n;
+  if (d.i18n) return d.i18n;
+  if (pub && diffJa(pub.i18n.ja, toStore(d, {}).i18n.ja).length === 0) return Object.fromEntries(["en", "zh-Hant", "ko", "th"].map((l) => [l, pub.i18n[l]]));
+  return null;
+}
+
+// 次号の一括反映: 予約済みの更新を公開し、全店舗のクーポン有効期限をまとめて変更
+async function applyNext(env, actor) {
+  const st = await getSettings(env);
+  const exp = expiryStrings(st.expiryDate);
+  if (!exp) throw new Error("次号のクーポン有効期限が設定されていません。");
+  const rs = await env.DB.prepare("SELECT id, draft, published, status, created_by FROM stores").all();
+  const snap = {};
+  for (const r of rs.results) if (r.published) snap[r.id] = JSON.parse(r.published);
+  await env.DB.prepare("INSERT INTO backups (at,label,data) VALUES (?,?,?)").bind(now(), "次号の一括反映の直前", JSON.stringify(snap)).run();
+  await env.DB.prepare("DELETE FROM backups WHERE id NOT IN (SELECT id FROM backups ORDER BY id DESC LIMIT 12)").run();
+  const stmts = []; let applied = 0, expUpdated = 0;
+  for (const r of rs.results) {
+    let pub = r.published ? JSON.parse(r.published) : null;
+    let publishedNow = false;
+    if (r.status === "scheduled" && r.draft) {
+      const d = JSON.parse(r.draft);
+      if (d.i18n) { if (!pub) await addToStaff(env, r.created_by, r.id); pub = finalize(toStore(d, d.i18n), pub, st); publishedNow = true; applied++; }
+    }
+    if (!pub) continue;
+    if ((pub.i18n.ja.couponExpiry || "") !== "") { for (const l of LANGS5) if (pub.i18n[l]) pub.i18n[l].couponExpiry = exp[l]; expUpdated++; }
+    stmts.push(publishedNow
+      ? env.DB.prepare("UPDATE stores SET published=?, draft=NULL, status='none', note='', timing='', updated_by=?, updated_at=? WHERE id=?").bind(JSON.stringify(pub), actor, now(), r.id)
+      : env.DB.prepare("UPDATE stores SET published=? WHERE id=?").bind(JSON.stringify(pub), r.id));
+  }
+  for (let i = 0; i < stmts.length; i += 25) await env.DB.batch(stmts.slice(i, i + 25));
+  await saveSettings(env, { ...st, currentExpiry: st.expiryDate, lastAppliedFor: st.deliveryDate, appliedAt: now() });
+  await log(env, "*", "次号の一括反映", actor, `更新${applied}件 / 有効期限を${expUpdated}店舗で変更 → ${exp.ja}`);
+  return { applied, expUpdated, expiry: exp.ja };
+}
+
 // 入力フォーム用の初期データ（公開中の店舗データ → 入力データ）
 function formFromStore(s) {
   const ja = { ...s.i18n.ja };
@@ -87,6 +177,8 @@ function formFromStore(s) {
 
 async function canEdit(env, user, id) {
   if (admins(env).includes(user)) return true;
+  const own = await env.DB.prepare("SELECT created_by, published FROM stores WHERE id=?").bind(id).first();
+  if (own && !own.published && own.created_by === user) return true;
   const r = await env.DB.prepare("SELECT stores FROM staff WHERE email=?").bind(user).first();
   if (!r) return false;
   const l = (r.stores || "").split(",").map((s) => s.trim());
@@ -95,6 +187,14 @@ async function canEdit(env, user, id) {
 
 // ---------- ルーティング ----------
 export default {
+  async scheduled(event, env, ctx) {
+    if (!env.DB) return;
+    await init(env);
+    const st = await getSettings(env);
+    if (st.autoApply && st.deliveryDate && todayJst() >= st.deliveryDate && st.lastAppliedFor !== st.deliveryDate) {
+      try { await applyNext(env, "自動（次号納本日）"); } catch (e) { await log(env, "*", "自動反映に失敗", "システム", String(e.message || e)); }
+    }
+  },
   async fetch(req, env, ctx) {
     const url = new URL(req.url);
     const p = url.pathname;
@@ -149,12 +249,13 @@ async function api(req, env, url, user, isAdmin) {
   if (p === "/api/me") {
     const mine = isAdmin ? "*" : ((await env.DB.prepare("SELECT stores FROM staff WHERE email=?").bind(user).first()) || { stores: "" }).stores;
     const l = (mine || "").split(",").map((s) => s.trim()).filter(Boolean);
-    const rs = await env.DB.prepare("SELECT id, published, draft, status, note, updated_at FROM stores ORDER BY sort, id").all();
-    const stores = rs.results.filter((r) => l.includes("*") || l.includes(r.id)).map((r) => {
+    const rs = await env.DB.prepare("SELECT id, published, draft, status, note, updated_at, timing, created_by FROM stores ORDER BY sort, id").all();
+    const st = await getSettings(env);
+    const stores = rs.results.filter((r) => l.includes("*") || l.includes(r.id) || (!r.published && r.created_by === user)).map((r) => {
       const pub = r.published ? JSON.parse(r.published) : null, d = r.draft ? JSON.parse(r.draft) : null;
-      return { id: r.id, title: (d?.ja?.heroTitle) || pub?.i18n?.ja?.heroTitle || r.id, status: r.status, note: r.note || "", updated_at: r.updated_at, hasPublished: !!pub };
+      return { id: r.id, title: (d?.ja?.heroTitle) || pub?.i18n?.ja?.heroTitle || r.id, status: r.status, note: r.note || "", updated_at: r.updated_at, hasPublished: !!pub, timing: r.timing || "" };
     });
-    return json({ email: user, isAdmin, stores });
+    return json({ email: user, isAdmin, stores, next: { deliveryDate: st.deliveryDate, expiryDate: st.expiryDate, currentExpiry: st.currentExpiry } });
   }
   if ((x = p.match(/^\/api\/store\/([^/]+)$/)) && m === "GET") {
     const id = x[1];
@@ -162,7 +263,8 @@ async function api(req, env, url, user, isAdmin) {
     const r = await env.DB.prepare("SELECT * FROM stores WHERE id=?").bind(id).first();
     if (!r) return json({ error: "店舗が見つかりません。" }, 404);
     const pub = r.published ? JSON.parse(r.published) : null, d = r.draft ? JSON.parse(r.draft) : null;
-    return json({ id, status: r.status, note: r.note || "", published: pub, draft: d, form: d || (pub ? formFromStore(pub) : { ja: { menu: [] } }) });
+    const st = await getSettings(env);
+    return json({ id, status: r.status, timing: r.timing || "", note: r.note || "", isNew: !pub, expiryNow: pub ? (pub.i18n.ja.couponExpiry || "") : (st.currentExpiry ? expiryStrings(st.currentExpiry).ja : ""), next: { deliveryDate: st.deliveryDate, expiryDate: st.expiryDate }, published: pub, draft: d, form: d || (pub ? formFromStore(pub) : { ja: { menu: [] } }) });
   }
   if ((x = p.match(/^\/api\/store\/([^/]+)$/)) && m === "PUT") {
     const id = x[1];
@@ -170,9 +272,16 @@ async function api(req, env, url, user, isAdmin) {
     const r = await env.DB.prepare("SELECT status, draft FROM stores WHERE id=?").bind(id).first();
     if (!r) return json({ error: "店舗が見つかりません。" }, 404);
     if (r.status === "pending" && !isAdmin) return json({ error: "承認待ちのため編集できません。管理者の確認をお待ちください。" }, 409);
+    if (r.status === "scheduled" && !isAdmin) return json({ error: "次号の更新として予約済みのため編集できません。変更したい場合は管理者に連絡してください。" }, 409);
     const body = await req.json();
     const old = r.draft ? JSON.parse(r.draft) : {};
     const draft = sanitize(body, old);
+    // クーポン有効期限は担当者・管理者とも個別には変更できない（次号の一括反映で変わる）
+    const cur = await env.DB.prepare("SELECT published FROM stores WHERE id=?").bind(id).first();
+    const pubj = cur && cur.published ? JSON.parse(cur.published) : null;
+    const stt = await getSettings(env);
+    draft.ja.couponExpiry = pubj ? (pubj.i18n.ja.couponExpiry || "") : (stt.currentExpiry ? expiryStrings(stt.currentExpiry).ja : "");
+    if (draft.i18n && old.ja && JSON.stringify(old.ja) !== JSON.stringify(draft.ja)) draft.i18n = undefined;
     await env.DB.prepare("UPDATE stores SET draft=?, status='draft', note='', updated_by=?, updated_at=? WHERE id=?").bind(JSON.stringify(draft), user, now(), id).run();
     await log(env, id, "下書き保存", user);
     return json({ ok: true, status: "draft" });
@@ -183,6 +292,7 @@ async function api(req, env, url, user, isAdmin) {
     const r = await env.DB.prepare("SELECT status, published FROM stores WHERE id=?").bind(id).first();
     if (!r) return json({ error: "店舗が見つかりません。" }, 404);
     if (r.status === "pending" && !isAdmin) return json({ error: "承認待ちのため破棄できません。" }, 409);
+    if (r.status === "scheduled" && !isAdmin) return json({ error: "次号の更新として予約済みのため破棄できません。" }, 409);
     if (!r.published) return json({ error: "公開中の内容がないため、破棄できません。" }, 400);
     await env.DB.prepare("UPDATE stores SET draft=NULL, status='none', note='', updated_by=?, updated_at=? WHERE id=?").bind(user, now(), id).run();
     await log(env, id, "下書きを破棄", user);
@@ -193,13 +303,26 @@ async function api(req, env, url, user, isAdmin) {
     if (!(await canEdit(env, user, id))) return json({ error: "この店舗の編集権限がありません。" }, 403);
     const r = await env.DB.prepare("SELECT draft, status FROM stores WHERE id=?").bind(id).first();
     if (!r || !r.draft) return json({ error: "先に保存してください。" }, 400);
+    const sb = await req.json().catch(() => ({}));
+    if (!["now", "next"].includes(sb.timing)) return json({ error: "更新のタイミング（今すぐ／次号納本日）を選んでください。" }, 400);
     const draft = JSON.parse(r.draft);
     const miss = validateForSubmit(draft);
     if (miss.length) return json({ error: "未入力の項目があります: " + miss.join("、") }, 400);
     if (env.ANTHROPIC_API_KEY) draft.i18n = await translate(env, toStore(draft, {}).i18n.ja);
-    await env.DB.prepare("UPDATE stores SET draft=?, status='pending', note='', submitted_by=?, submitted_at=?, updated_at=? WHERE id=?").bind(JSON.stringify(draft), user, now(), now(), id).run();
-    await log(env, id, "承認に提出", user);
+    await env.DB.prepare("UPDATE stores SET draft=?, status='pending', note='', timing=?, submitted_by=?, submitted_at=?, updated_at=? WHERE id=?").bind(JSON.stringify(draft), sb.timing, user, now(), now(), id).run();
+    await log(env, id, "承認に提出", user, sb.timing === "next" ? "希望: 次号納本日に更新" : "希望: 今すぐ更新");
     return json({ ok: true, status: "pending" });
+  }
+  if (p === "/api/store-request" && m === "POST") {
+    const mine = await env.DB.prepare("SELECT COUNT(*) n FROM stores WHERE created_by=? AND published IS NULL").bind(user).first();
+    if (!isAdmin && mine.n >= 5) return json({ error: "申請中の新規店舗が多すぎます。承認されてから追加してください。" }, 400);
+    const all = await env.DB.prepare("SELECT id FROM stores WHERE id LIKE 'shop%'").all();
+    let n = 1; for (const r of all.results) { const k = /^shop(\d+)$/.exec(r.id); if (k) n = Math.max(n, +k[1] + 1); }
+    const id = "shop" + String(n).padStart(3, "0");
+    const mx = await env.DB.prepare("SELECT COALESCE(MAX(sort),0)+1 n FROM stores").first();
+    await env.DB.prepare("INSERT INTO stores (id,sort,status,updated_at,updated_by,created_by) VALUES (?,?,'none',?,?,?)").bind(id, mx.n, now(), user, user).run();
+    await log(env, id, "新規店舗を申請", user);
+    return json({ ok: true, id });
   }
   if ((x = p.match(/^\/api\/draft\.js$/))) {
     const id = url.searchParams.get("id") || "";
@@ -230,34 +353,75 @@ async function api(req, env, url, user, isAdmin) {
 
   // ----- 管理者 -----
   if (p === "/api/admin/overview") {
-    const rs = await env.DB.prepare("SELECT id, published, draft, status, note, submitted_by, submitted_at, updated_by, updated_at FROM stores ORDER BY sort, id").all();
+    const rs = await env.DB.prepare("SELECT id, published, draft, status, note, submitted_by, submitted_at, updated_by, updated_at, timing, created_by FROM stores ORDER BY sort, id").all();
     return json({ stores: rs.results.map((r) => {
       const pub = r.published ? JSON.parse(r.published) : null, d = r.draft ? JSON.parse(r.draft) : null;
-      return { id: r.id, title: d?.ja?.heroTitle || pub?.i18n?.ja?.heroTitle || r.id, status: r.status, submitted_by: r.submitted_by, submitted_at: r.submitted_at, updated_by: r.updated_by, updated_at: r.updated_at };
-    }) });
+      return { id: r.id, title: d?.ja?.heroTitle || pub?.i18n?.ja?.heroTitle || r.id, status: r.status, timing: r.timing || "", isNew: !pub, created_by: r.created_by || "", submitted_by: r.submitted_by, submitted_at: r.submitted_at, updated_by: r.updated_by, updated_at: r.updated_at };
+    }), settings: await getSettings(env) });
   }
   if ((x = p.match(/^\/api\/admin\/review\/([^/]+)$/))) {
     const r = await env.DB.prepare("SELECT * FROM stores WHERE id=?").bind(x[1]).first();
     if (!r || !r.draft) return json({ error: "下書きがありません。" }, 404);
     const pub = r.published ? JSON.parse(r.published) : null, d = JSON.parse(r.draft);
     const ns = toStore(d, d.i18n || {});
-    return json({ id: r.id, status: r.status, submitted_by: r.submitted_by, submitted_at: r.submitted_at, published: pub, next: ns, changed: diffJa(pub?.i18n?.ja, ns.i18n.ja), topChanged: ["tel", "address", "heroImage", "menuImage", "interiorImage"].filter((k) => (pub?.[k] || "") !== (ns[k] || "")), draft: d });
+    return json({ id: r.id, status: r.status, timing: r.timing || "", isNew: !pub, created_by: r.created_by || "", submitted_by: r.submitted_by, submitted_at: r.submitted_at, published: pub, next: ns, changed: diffJa(pub?.i18n?.ja, ns.i18n.ja), topChanged: ["tel", "address", "heroImage", "menuImage", "interiorImage"].filter((k) => (pub?.[k] || "") !== (ns[k] || "")), draft: d });
   }
   if ((x = p.match(/^\/api\/admin\/approve\/([^/]+)$/)) && m === "POST") {
     const id = x[1];
+    const body = await req.json().catch(() => ({}));
     const r = await env.DB.prepare("SELECT draft, published FROM stores WHERE id=?").bind(id).first();
     if (!r || !r.draft) return json({ error: "下書きがありません。" }, 404);
-    const body = await req.json().catch(() => ({}));
-    const d = JSON.parse(r.draft);
-    if (body.i18n) d.i18n = body.i18n; // 翻訳の手直しを反映
-    if (!d.i18n && r.published) {
-      const pub = JSON.parse(r.published);
-      if (diffJa(pub.i18n.ja, toStore(d, {}).i18n.ja).length === 0) d.i18n = Object.fromEntries(["en", "zh-Hant", "ko", "th"].map((l) => [l, pub.i18n[l]]));
-    }
-    if (!d.i18n) return json({ error: "翻訳が未作成です。先に翻訳を取り込んでください。" }, 400);
-    const ns = toStore(d, d.i18n);
-    await env.DB.prepare("UPDATE stores SET published=?, draft=NULL, status='none', note='', updated_by=?, updated_at=? WHERE id=?").bind(JSON.stringify(ns), user, now(), id).run();
-    await log(env, id, "承認・公開", user);
+    try {
+      if (body.mode === "next") {
+        const d = JSON.parse(r.draft);
+        d.i18n = resolveI18n(d, r.published ? JSON.parse(r.published) : null, body.i18n);
+        if (!d.i18n) return json({ error: "翻訳が未作成です。先に翻訳を取り込んでください。" }, 400);
+        await env.DB.prepare("UPDATE stores SET draft=?, status='scheduled', note='', updated_by=?, updated_at=? WHERE id=?").bind(JSON.stringify(d), user, now(), id).run();
+        await log(env, id, "承認（次号納本日に反映・予約）", user);
+        return json({ ok: true, scheduled: true });
+      }
+      await publishNow(env, id, user, body.i18n);
+    } catch (e) { return json({ error: e.message }, 400); }
+    return json({ ok: true });
+  }
+  if ((x = p.match(/^\/api\/admin\/unschedule\/([^/]+)$/)) && m === "POST") {
+    await env.DB.prepare("UPDATE stores SET status='pending', updated_at=? WHERE id=? AND status='scheduled'").bind(now(), x[1]).run();
+    await log(env, x[1], "予約を取り消し（承認待ちに戻す）", user);
+    return json({ ok: true });
+  }
+  if (p === "/api/admin/settings" && m === "GET") return json({ settings: await getSettings(env), today: todayJst(), backups: (await env.DB.prepare("SELECT id, at, label FROM backups ORDER BY id DESC").all()).results });
+  if (p === "/api/admin/settings" && m === "PUT") {
+    const b = await req.json().catch(() => ({}));
+    const st = await getSettings(env);
+    const okd = (v) => v === "" || /^\d{4}-\d{2}-\d{2}$/.test(v);
+    if (!okd(b.deliveryDate || "") || !okd(b.expiryDate || "") || !okd(b.currentExpiry ?? st.currentExpiry)) return json({ error: "日付の形式が正しくありません。" }, 400);
+    await saveSettings(env, { ...st, deliveryDate: b.deliveryDate || "", expiryDate: b.expiryDate || "", autoApply: !!b.autoApply, currentExpiry: b.currentExpiry ?? st.currentExpiry });
+    await log(env, "*", "次号の設定を変更", user, `納本日 ${b.deliveryDate} / 期限 ${b.expiryDate} / 自動 ${b.autoApply ? "ON" : "OFF"}`);
+    return json({ ok: true });
+  }
+  if (p === "/api/admin/apply-next" && m === "POST") {
+    try { return json({ ok: true, ...(await applyNext(env, user)) }); } catch (e) { return json({ error: e.message }, 400); }
+  }
+  if ((x = p.match(/^\/api\/admin\/backup\/(\d+)$/))) {
+    const r = await env.DB.prepare("SELECT at, label, data FROM backups WHERE id=?").bind(+x[1]).first();
+    if (!r) return json({ error: "見つかりません。" }, 404);
+    return new Response(r.data, { headers: { "content-type": "application/json; charset=utf-8", "content-disposition": `attachment; filename="ssmap-backup-${x[1]}.json"` } });
+  }
+  if (p === "/api/admin/export" ) {
+    const rs = await env.DB.prepare("SELECT id, published FROM stores WHERE published IS NOT NULL ORDER BY sort, id").all();
+    const o = {}; for (const r of rs.results) o[r.id] = JSON.parse(r.published);
+    return new Response(JSON.stringify(o, null, 1), { headers: { "content-type": "application/json; charset=utf-8", "content-disposition": 'attachment; filename="ssmap-all-stores.json"' } });
+  }
+  if ((x = p.match(/^\/api\/admin\/rename\/([^/]+)$/)) && m === "POST") {
+    const b = await req.json().catch(() => ({}));
+    const nid = String(b.newId || "").trim();
+    if (!ID_RE.test(nid)) return json({ error: "IDは半角の英小文字・数字・ハイフン・アンダーバーで入力してください。" }, 400);
+    const r = await env.DB.prepare("SELECT published FROM stores WHERE id=?").bind(x[1]).first();
+    if (!r) return json({ error: "店舗が見つかりません。" }, 404);
+    if (r.published) return json({ error: "公開済みの店舗のIDは変更できません。" }, 400);
+    if (await env.DB.prepare("SELECT 1 FROM stores WHERE id=?").bind(nid).first()) return json({ error: "そのIDはすでにあります。" }, 409);
+    await env.DB.prepare("UPDATE stores SET id=? WHERE id=?").bind(nid, x[1]).run();
+    await log(env, nid, "ID変更", user, `${x[1]} → ${nid}`);
     return json({ ok: true });
   }
   if ((x = p.match(/^\/api\/admin\/reject\/([^/]+)$/)) && m === "POST") {

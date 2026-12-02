@@ -162,3 +162,19 @@ export function requestText(items) {
   return GUIDE.replace("出力はJSONのみ。形式は", "出力はJSONのみ（説明文は不要）。店舗IDをキーにした外側のオブジェクトで、各店舗の値の形式は") +
     "\n\n次の店舗情報（店舗IDごと）を翻訳してください。\n" + JSON.stringify(o);
 }
+
+// ---- クーポン有効期限の文言（YYYY-MM-DD → 5言語） ----
+const EN_M = ["January","February","March","April","May","June","July","August","September","October","November","December"];
+const TH_M = ["มกราคม","กุมภาพันธ์","มีนาคม","เมษายน","พฤษภาคม","มิถุนายน","กรกฎาคม","สิงหาคม","กันยายน","ตุลาคม","พฤศจิกายน","ธันวาคม"];
+export function expiryStrings(ymd) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(ymd || "");
+  if (!m) return null;
+  const y = +m[1], mo = +m[2], d = +m[3];
+  return {
+    ja: `有効期限 ${y}年${mo}月${d}日まで`,
+    en: `Valid until ${EN_M[mo - 1]} ${d}, ${y}`,
+    "zh-Hant": `有效期限至${y}年${mo}月${d}日`,
+    ko: `유효기간 ${y}년 ${mo}월 ${d}일까지`,
+    th: `ใช้ได้ถึง ${d} ${TH_M[mo - 1]} ${y}`,
+  };
+}

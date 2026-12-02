@@ -20,7 +20,7 @@ button:disabled{opacity:.5;cursor:default}
 .list .it{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:12px;border:1px solid var(--line);border-radius:10px;margin-bottom:8px;cursor:pointer;background:#fff}
 .list .it:hover{border-color:var(--acc)}
 .badge{font-size:12px;padding:2px 9px;border-radius:99px;white-space:nowrap}
-.b-none{background:#eee;color:#666}.b-draft{background:#fff1d6;color:#8a5a00}.b-pending{background:#dfeeff;color:#1a5fa8}.b-rejected{background:#fde2df;color:var(--ng)}
+.b-none{background:#eee;color:#666}.b-draft{background:#fff1d6;color:#8a5a00}.b-pending{background:#dfeeff;color:#1a5fa8}.b-scheduled{background:#e4f6e4;color:#1d6b2a}.b-rejected{background:#fde2df;color:var(--ng)}
 .menu .m{display:grid;grid-template-columns:2fr 1fr 2fr 70px;gap:6px;margin-bottom:6px}
 @media(max-width:600px){.menu .m{grid-template-columns:1fr 1fr}.menu .m input:nth-child(3){grid-column:1/-1}}
 .imgs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}.imgs .im{border:1px dashed #cfc6ba;border-radius:10px;padding:8px;text-align:center;font-size:12px}
@@ -36,12 +36,14 @@ button:disabled{opacity:.5;cursor:default}
 <script src="/staff/tags.js"></script>
 <script>
 const $=s=>document.querySelector(s);const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
-const ST={none:"公開中",draft:"下書き",pending:"承認待ち",rejected:"差し戻し"};
+const ST={none:"公開中",draft:"下書き",pending:"承認待ち",scheduled:"次号で更新予約",rejected:"差し戻し"};
 let ME=null,CUR=null,F=null,DIRTY=false;
 async function api(p,o={}){const r=await fetch(p,{...o,headers:{...(o.body&&typeof o.body==="string"?{"content-type":"application/json"}:{}),...(o.headers||{})}});const j=await r.json().catch(()=>({}));if(r.status===401){location.href="/login/?next="+encodeURIComponent(location.pathname);return new Promise(()=>{})}if(!r.ok)throw new Error(j.error||("エラー "+r.status));return j}
 async function home(){CUR=null;DIRTY=false;try{ME=await api("/api/me")}catch(e){$("#app").innerHTML=`<div class="msg err">${esc(e.message)}</div>`;return}
 $("#who").innerHTML=esc(ME.email)+(ME.isAdmin?' ・ <a href="/admin/" style="color:#f0c27a">承認画面へ</a>':"")+' ・ <a href="#" id="lo" style="color:#f0c27a">ログアウト</a>';$("#lo").onclick=async e=>{e.preventDefault();await fetch("/api/logout",{method:"POST"});location.href="/login/"};
-const l=ME.stores;$("#app").innerHTML=`<div class="card"><h2>担当店舗</h2>${l.length?`<div class="list">${l.map(s=>`<div class="it" data-id="${esc(s.id)}"><div><b>${esc(s.title)}</b><div class="sub">${esc(s.id)} ／ <a href="/${esc(s.id)}" target="_blank" rel="noopener" class="pub">公開中のページを見る ↗</a>${s.note?` ／ <span style="color:var(--ng)">差し戻し: ${esc(s.note)}</span>`:""}</div></div><span class="badge b-${s.status}">${ST[s.status]||s.status}</span></div>`).join("")}</div>`:'<p>担当店舗がまだ登録されていません。管理者にご連絡ください。</p>'}</div>`;
+const l=ME.stores;$("#app").innerHTML=`<div class="card"><h2>担当店舗</h2>${l.length?`<div class="list">${l.map(s=>`<div class="it" data-id="${esc(s.id)}"><div><b>${esc(s.title)}</b><div class="sub">${esc(s.id)} ／ ${s.hasPublished?`<a href="/${esc(s.id)}" target="_blank" rel="noopener" class="pub">公開中のページを見る ↗</a>`:"新規掲載（承認後に公開）"}${s.status==="pending"&&s.timing?` ／ 希望: ${s.timing==="next"?"次号納本日に更新":"今すぐ更新"}`:""}${s.note?` ／ <span style="color:var(--ng)">差し戻し: ${esc(s.note)}</span>`:""}</div></div><span class="badge b-${s.status}">${!s.hasPublished&&s.status==="none"?"未提出":(ST[s.status]||s.status)}</span></div>`).join("")}</div>`:'<p>担当店舗がまだ登録されていません。管理者にご連絡ください。</p>'}
+<p style="margin-top:14px"><button id="newshop">＋ 新しく掲載するお店を追加する（申請）</button></p><div class="sub">新規掲載店は、ここで追加して内容を入力し「承認に提出」してください。管理者が承認すると公開され、担当店舗に自動で追加されます。</div></div>`;
+$("#newshop").onclick=async()=>{if(!confirm("新しい店舗の入力枠を作成します。よろしいですか？"))return;try{const r=await api("/api/store-request",{method:"POST"});await home();edit(r.id)}catch(e){alert(e.message)}};
 document.querySelectorAll(".it a").forEach(a=>a.onclick=ev=>ev.stopPropagation());
 document.querySelectorAll(".it").forEach(e=>e.onclick=()=>edit(e.dataset.id))}
 const PAY=["可","利用不可","要確認"];
@@ -51,17 +53,18 @@ function inp(k,lab,hint,o={}){const v=esc(F.ja[k]||"");return`<label>${lab}${hin
 async function edit(id){try{const d=await api("/api/store/"+id);CUR=d;CUR.hasPublished=!!d.published;F=d.form;F.ja=F.ja||{};F.ja.menu=(F.ja.menu||[]).slice();while(F.ja.menu.length<7)F.ja.menu.push({name:"",price:"",desc:""});render()}catch(e){alert(e.message)}}
 function render(){const j=F.ja;const pc=payParse(j.cardText),pe=payParse(j.emoneyText),pq=payParse(j.qrText);
 const pay=(n,lab,p)=>`<label>${lab}</label><div class="row3"><select data-pay="${n}">${PAY.map(x=>`<option ${x===p[0]?"selected":""}>${x}</option>`).join("")}</select><input type="text" data-payd="${n}" value="${esc(p[1])}" placeholder="使えるもの（例: VISA・Master・JCB）"></div>`;
-const lock=CUR.status==="pending"&&!ME.isAdmin;
-$("#app").innerHTML=`<p><button id="back">← 店舗一覧へ</button> <a class="pub" href="/${esc(CUR.id)}" target="_blank" rel="noopener" style="margin-left:8px">公開中のページを見る ↗</a></p>
+const lock=(CUR.status==="pending"||CUR.status==="scheduled")&&!ME.isAdmin;
+$("#app").innerHTML=`<p><button id="back">← 店舗一覧へ</button> ${CUR.published?`<a class="pub" href="/${esc(CUR.id)}" target="_blank" rel="noopener" style="margin-left:8px">公開中のページを見る ↗</a>`:""}</p>
 ${CUR.status==="rejected"?`<div class="msg err"><b>差し戻されました:</b> ${esc(CUR.note)}</div>`:""}
-${CUR.status==="pending"?`<div class="msg info">承認待ちです。管理者が確認するまでお待ちください。${lock?"（編集はできません）":""}</div>`:""}
+${CUR.status==="pending"?`<div class="msg info">承認待ちです（希望: ${CUR.timing==="next"?"次号納本日に更新":"今すぐ更新"}）。管理者が確認するまでお待ちください。${lock?"（編集はできません）":""}</div>`:""}
+${CUR.status==="scheduled"?`<div class="msg info">承認済みです。次号の納本日${CUR.next&&CUR.next.deliveryDate?"（"+esc(CUR.next.deliveryDate)+"）":""}に公開ページへ反映されます。それまで公開ページは今のままです。${lock?"（編集はできません）":""}</div>`:""}
 <div class="card"><h2>${esc(j.heroTitle||CUR.id)} <span class="sub">（ID: ${esc(CUR.id)}）</span></h2><div class="sub">日本語だけ入力してください。英語・中国語・韓国語・タイ語は、管理者が翻訳します。</div></div>
 <div class="card"><h2>基本情報</h2>
 <div class="row"><div>${inp("heroTag","ジャンル","例: 居酒屋・焼肉",{list:"genres"})}</div><div>${inp("heroEyebrow","肩書","なければ空欄（非表示）")}</div></div>
 ${inp("heroTitle","店名","")}${inp("heroKana","ふりがな（カタカナ）","")}
 ${inp("heroSub","紹介文","2行にしたいときは改行できます",{ta:1})}</div>
 <div class="card"><h2>クーポン・料金</h2>
-${inp("couponMain","クーポン内容","例: ドリンク1杯無料")}<div class="row"><div>${inp("couponNote","クーポン条件","なければ空欄")}</div><div class="must">${inp("couponExpiry","★ 有効期限（次号に向けて必ず更新）","例: 有効期限 2027年1月31日まで")}</div></div>
+${inp("couponMain","クーポン内容","例: ドリンク1杯無料")}<div class="row"><div>${inp("couponNote","クーポン条件","なければ空欄")}</div><div><label>クーポン有効期限（変更できません）</label><div style="padding:9px 12px;background:#f1f1f1;border-radius:8px;color:#555">${esc(CUR.expiryNow||"（新規掲載店は承認時に自動設定されます）")}</div><div class="sub">有効期限は、次号の更新時に管理者が全店舗まとめて変更します。</div></div></div>
 ${inp("budgetValue","予算目安","例: 4,000円～5,000円")}</div>
 <div class="card"><h2>お支払い・設備</h2>${pay("card","カード",pc)}${pay("emoney","電子マネー",pe)}${pay("qr","QRコード決済",pq)}
 <div class="row"><div>${inp("smokeText","喫煙可否","",{list:"smokes"})}</div><div>${inp("privateRoom","個室","",{list:"rooms"})}</div></div>
@@ -76,13 +79,13 @@ ${inp("hoursText","営業時間","例: 18:00～24:00（L.O.23:00）")}<div class
 <datalist id="rooms">${["個室あり","個室なし","個室あり（半個室）","要確認（お問い合わせください）"].map(x=>`<option>${x}`).join("")}</datalist>
 <datalist id="halals">${["非対応","要確認（お問い合わせください）","対応"].map(x=>`<option>${x}`).join("")}</datalist>
 <div id="msg"></div>
+${lock?"":`<div class="card" id="tmg" style="border:2px solid #1a5fa8"><h2>いつ更新しますか？（必須）</h2>
+<label style="display:block;font-weight:400;margin:8px 0"><input type="radio" name="timing" value="now" ${CUR.timing==="now"?"checked":""}> <b>今すぐ更新</b>　承認され次第、公開ページに反映します（誤りの訂正・急ぎの変更など）</label>
+<label style="display:block;font-weight:400;margin:8px 0"><input type="radio" name="timing" value="next" ${CUR.timing==="next"?"checked":""}> <b>次号の納本日に更新</b>　${CUR.next&&CUR.next.deliveryDate?"（納本日: "+esc(CUR.next.deliveryDate)+"）":""}承認後も公開ページは今のままで、納本日にまとめて反映します</label></div>`}
 <div class="bar"><button id="save" ${lock?"disabled":""}>下書きを保存</button><button id="prev">プレビュー</button>${CUR.hasPublished!==false&&CUR.status!=="none"?`<button id="discard" ${lock?"disabled":""}>下書きを破棄</button>`:""}<button class="pri" id="submit" ${lock?"disabled":""}>承認に提出する</button></div>`;
 $("#back").onclick=()=>{if(DIRTY&&!confirm("保存していない変更があります。戻りますか？"))return;home()};
 document.querySelectorAll("[data-k],[data-pay],[data-payd],[data-m],#address,#tel").forEach(e=>e.addEventListener("input",()=>DIRTY=true));
 const SRC={seatValue:["tag4"],closedText:["tag3"],smokeText:["tag2"],privateRoom:["tag5"]};
-const PUB_EXP=(CUR.published&&CUR.published.i18n&&CUR.published.i18n.ja.couponExpiry)||"";
-const chkExp=()=>{const e=document.querySelector("[data-k=couponExpiry]");if(e)e.closest(".must").classList.toggle("same",PUB_EXP!==""&&e.value.trim()===PUB_EXP.trim())};
-chkExp();document.querySelector("[data-k=couponExpiry]").addEventListener("input",chkExp);
 const upd=ks=>{const j=collect().ja,d=deriveTags(j);ks.forEach(k=>{const e=document.querySelector(`[data-k=${k}]`);if(e&&d[k])e.value=d[k]})};
 Object.keys(SRC).forEach(k=>{const e=document.querySelector(`[data-k=${k}]`);if(e)e.addEventListener("change",()=>upd(SRC[k]))});
 document.querySelectorAll("[data-pay],[data-payd]").forEach(e=>e.addEventListener("change",()=>upd(["tag1"])));
@@ -95,11 +98,11 @@ const mm=[];document.querySelectorAll("[data-m]").forEach(e=>{const[i,f]=e.datas
 return{...F,address:$("#address").value.trim(),tel:$("#tel").value.trim(),ja:j}}
 function note(t,c){$("#msg").innerHTML=t?`<div class="msg ${c}">${esc(t)}</div>`:""}
 async function save(quiet){try{const b=collect();await api("/api/store/"+CUR.id,{method:"PUT",body:JSON.stringify(b)});F=b;F.ja.menu=[...b.ja.menu];while(F.ja.menu.length<7)F.ja.menu.push({name:"",price:"",desc:""});DIRTY=false;CUR.status="draft";if(!quiet)note("下書きを保存しました。","good");return true}catch(e){note(e.message,"err");return false}}
-async function submit(){const ex=document.querySelector("[data-k=couponExpiry]");const pe=(CUR.published&&CUR.published.i18n&&CUR.published.i18n.ja.couponExpiry)||"";
-if(ex&&pe&&ex.value.trim()===pe.trim()&&!confirm("【確認】クーポンの有効期限が、公開中の内容（"+pe+"）から変更されていません。\n次号に向けた更新は済んでいますか？\n\nこのまま提出する場合は「OK」を押してください。"))return;
-if(!confirm("この内容で承認に提出します。よろしいですか？"))return;
+async function submit(){const t=document.querySelector("input[name=timing]:checked");
+if(!t){note("更新のタイミング（今すぐ／次号納本日）を選んでください。","err");document.getElementById("tmg").scrollIntoView({behavior:"smooth",block:"center"});return}
+if(!confirm("この内容で承認に提出します。\n更新のタイミング: "+(t.value==="next"?"次号の納本日に更新":"今すぐ更新")+"\nよろしいですか？"))return;
 const b=$("#submit");b.disabled=true;b.textContent="提出中…";
-try{if(!await save(true))return;await api(`/api/store/${CUR.id}/submit`,{method:"POST"});alert("承認に提出しました。管理者の確認をお待ちください。");home()}catch(e){note(e.message,"err")}finally{b.disabled=false;b.textContent="承認に提出する"}}
+try{if(!await save(true))return;await api(`/api/store/${CUR.id}/submit`,{method:"POST",body:JSON.stringify({timing:t.value})});alert("承認に提出しました。管理者の確認をお待ちください。");home()}catch(e){note(e.message,"err")}finally{b.disabled=false;b.textContent="承認に提出する"}}
 async function upload(inp){const f=inp.files[0];if(!f)return;const k=inp.dataset.up;try{const blob=await resize(f);const r=await fetch(`/api/upload?store=${CUR.id}&kind=${k}`,{method:"POST",body:blob});const j=await r.json();if(!r.ok)throw new Error(j.error);F[k+"Image"]=j.path;{const im=$("#im-"+k);im.src="/"+j.path;im.style.visibility="visible"}DIRTY=true;note("写真をアップロードしました。「下書きを保存」を押すと反映されます。","info")}catch(e){note(e.message,"err")}}
 function resize(f){return new Promise((res,rej)=>{const img=new Image();img.onload=()=>{const w=Math.min(1200,img.width),h=Math.round(img.height*w/img.width);const c=document.createElement("canvas");c.width=w;c.height=h;c.getContext("2d").drawImage(img,0,0,w,h);c.toBlob(b=>b?res(b):rej(new Error("画像を変換できませんでした")),"image/jpeg",.88)};img.onerror=()=>rej(new Error("画像を読み込めませんでした"));img.src=URL.createObjectURL(f)})}
 home();

@@ -13,5 +13,6 @@
     // 承認者（管理者）のメールアドレス。複数ならカンマ区切り
     "ADMIN_EMAILS": "shingu.white@gmail.com",
     "TRANSLATE_MODEL": "claude-sonnet-5-5"
-  }
+  },
+  "triggers": { "crons": ["0 * * * *"] }
 }
