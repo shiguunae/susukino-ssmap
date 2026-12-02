@@ -183,7 +183,8 @@ async function imageBackup(env) {
       const batch = [];
       for (const k of todo.slice(sent, sent + 6)) { const r = await env.DB.prepare("SELECT data FROM images WHERE key=?").bind(k).first(); if (r) batch.push({ key: k, data: r.data }); }
       const r = await fetch(env.BACKUP_URL, { method: "POST", headers: { "content-type": "text/plain" }, body: JSON.stringify({ token: env.BACKUP_TOKEN, images: batch }), redirect: "follow" });
-      if ((await r.text()).trim() !== "ok") { err = "受け口が写真を受け付けませんでした（Apps Scriptの更新・再デプロイを確認してください）"; break; }
+      const rt = (await r.text()).trim();
+      if (rt !== "ok") { err = "受け口が写真を受け付けませんでした（" + rt.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").slice(0, 120) + "）"; break; }
       for (const b of batch) done.add(b.key);
       sent += 6;
     }
