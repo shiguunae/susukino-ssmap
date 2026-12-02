@@ -7,6 +7,7 @@ function doPost(e) {
   if (d.token !== TOKEN) return ContentService.createTextOutput("ng");
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   if (d.images) { // アップロードされた写真をGoogleドライブに保存
+   try {
     const it = DriveApp.getFoldersByName("SSMAP写真バックアップ");
     const folder = it.hasNext() ? it.next() : DriveApp.createFolder("SSMAP写真バックアップ");
     for (const im of d.images) {
@@ -15,6 +16,7 @@ function doPost(e) {
       folder.createFile(Utilities.newBlob(Utilities.base64Decode(im.data), "image/jpeg", fname));
     }
     return ContentService.createTextOutput("ok");
+   } catch (err) { return ContentService.createTextOutput("error: " + err.message); }
   }
   for (const name of Object.keys(d.sheets)) {
     const rows = d.sheets[name];
@@ -27,3 +29,6 @@ function doPost(e) {
   log.appendRow([new Date(), d.reason, d.count + "店舗"]);
   return ContentService.createTextOutput("ok");
 }
+
+// ドライブの許可を出すための関数（エディタで一度だけ「実行」します）
+function authorize() { DriveApp.getRootFolder(); }
