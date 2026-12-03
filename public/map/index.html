@@ -1,0 +1,29 @@
+<!doctype html><html lang="ja"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>すすきのサザンMAP｜お店マップ</title>
+<meta name="description" content="すすきの SOUTHERN MAP 掲載店の地図">
+<style>
+:root{--bg:#1c1511;--fg:#f4ece2;--accent:#e0a24a}
+*{box-sizing:border-box}html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--fg);font:14px/1.5 -apple-system,"Hiragino Sans","Noto Sans JP",sans-serif;display:flex;flex-direction:column}
+header{padding:calc(10px + env(safe-area-inset-top)) 14px 10px;display:flex;align-items:center;justify-content:space-between;gap:10px}
+h1{font-size:15px;margin:0;letter-spacing:.04em}
+.lang button{background:none;border:1px solid #6b5a49;color:var(--fg);border-radius:14px;padding:3px 10px;font:inherit;font-size:12px;margin-left:4px}
+.lang button.on{background:var(--accent);border-color:var(--accent);color:#1c1511}
+iframe{flex:1;width:100%;border:0;background:#2a211b}
+footer{padding:9px 14px calc(9px + env(safe-area-inset-bottom));font-size:12px;color:#cdbfae;text-align:center}
+footer a{color:var(--accent)}
+</style></head><body>
+<header><h1 id="t">すすきのサザンMAP</h1><div class="lang"><button data-l="ja" class="on">日本語</button><button data-l="en">EN</button></div></header>
+<iframe id="m" title="map" allowfullscreen loading="eager"></iframe>
+<footer><span id="h">表示されないときは</span> <a id="a" target="_blank" rel="noopener">ブラウザで開く</a></footer>
+<script>
+const MID="1zCPAXBEY29xPNn3vv1n2LkcWxU-4RzA";
+document.getElementById("m").src="https://www.google.com/maps/d/embed?mid="+MID+"&ehbc=2E312F";
+document.getElementById("a").href="https://www.google.com/maps/d/viewer?mid="+MID;
+const T={ja:["すすきのサザンMAP","表示されないときは","ブラウザで開く"],en:["Susukino SOUTHERN MAP","If the map does not appear,","open in browser"]};
+function set(l){document.documentElement.lang=l;document.querySelectorAll(".lang button").forEach(b=>b.classList.toggle("on",b.dataset.l===l));document.getElementById("t").textContent=T[l][0];document.getElementById("h").textContent=T[l][1];document.getElementById("a").textContent=T[l][2];try{localStorage.setItem("mapLang",l)}catch(e){}}
+document.querySelectorAll(".lang button").forEach(b=>b.onclick=()=>set(b.dataset.l));
+let l="ja";try{l=localStorage.getItem("mapLang")||((navigator.language||"").startsWith("ja")?"ja":"en")}catch(e){}
+set(l);
+</script></body></html>
