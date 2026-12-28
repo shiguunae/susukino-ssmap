@@ -455,7 +455,7 @@ function applyPrintMode(){
   if(!document.getElementById("pvBar")){
     const b = document.createElement("div");
     b.id = "pvBar"; b.className = "pv-bar";
-    b.innerHTML = '<button type="button" id="pvBtn">A4 縦で印刷（3ページ）</button><button type="button" id="pvBtnL">A4 横で印刷（1枚）</button><span>言語は上のボタンで切り替えられます</span>';
+    b.innerHTML = '<button type="button" id="pvBtn">この画面を印刷（A4 横・1枚）</button><span>言語は上のボタンで切り替えられます</span>';
     document.body.appendChild(b);
     const go = (land) => {
       document.body.classList.toggle("land", land);
@@ -465,8 +465,7 @@ function applyPrintMode(){
       const imgs = [...document.querySelectorAll("img")].filter(i => !i.complete);
       Promise.all(imgs.map(i => new Promise(r => { i.onload = i.onerror = r; }))).then(() => window.print());
     };
-    document.getElementById("pvBtn").addEventListener("click", () => go(false));
-    document.getElementById("pvBtnL").addEventListener("click", () => go(true));
+    document.getElementById("pvBtn").addEventListener("click", () => go(true));
   }
 }
 function renderStore(store){
