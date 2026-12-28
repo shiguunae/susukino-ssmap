@@ -528,9 +528,19 @@ function renderStore(store){
     </div>
   `;
 
+  // ボタンの押された回数を数える（個人を特定する情報は送らない。管理者のプレビューは数えない）
+  const countHit = (kind) => {
+    try {
+      if (/[?&]draft=1/.test(location.search)) return;
+      const sid = Object.keys(STORES).find(k => STORES[k] === store);
+      if (sid) navigator.sendBeacon("/api/hit", JSON.stringify({ s: sid, k: kind, l: currentLang }));
+    } catch (e) {}
+  };
   document.getElementById("mapsBtn").addEventListener("click", () => {
+    countHit("route");
     window.open(mapUrl, "_blank", "noopener");
   });
+  document.querySelectorAll('a[href^="tel:"]').forEach(a => a.addEventListener("click", () => countHit("tel")));
 
   document.querySelectorAll(".lang-bar button").forEach(btn => {
     btn.classList.toggle("active", btn.getAttribute("data-set-lang") === currentLang);

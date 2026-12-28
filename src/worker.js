@@ -69,6 +69,7 @@ async function init(env) {
   ]);
   await env.DB.batch([
     env.DB.prepare("CREATE TABLE IF NOT EXISTS settings (k TEXT PRIMARY KEY, v TEXT)"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS hits (day TEXT, store TEXT, kind TEXT, lang TEXT, dev TEXT, n INTEGER DEFAULT 0, PRIMARY KEY (day, store, kind, lang, dev))"),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS backups (id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT, label TEXT, data TEXT)"),
   ]);
   for (const sql of ["ALTER TABLE staff ADD COLUMN pw TEXT DEFAULT ''", "ALTER TABLE stores ADD COLUMN timing TEXT DEFAULT ''", "ALTER TABLE stores ADD COLUMN created_by TEXT DEFAULT ''"]) {
@@ -268,6 +269,7 @@ export default {
         }
         return env.ASSETS.fetch(req);
       }
+      if (p === "/api/hit" && req.method === "POST" && env.DB) return await recordHit(env, req);
       // ログインが必要なのは /staff /admin /api だけ。それ以外（存在しないアドレスを含む）は通常どおり配信する
       const guarded = p === "/staff" || p.startsWith("/staff/") || p === "/admin" || p.startsWith("/admin/") || p.startsWith("/api/");
       if (!guarded) return env.ASSETS.fetch(req);
@@ -290,6 +292,23 @@ export default {
     }
   },
 };
+
+// ---------- ボタンの押された回数（個人を特定する情報は保存しない） ----------
+async function recordHit(env, req) {
+  const ok = () => new Response(null, { status: 204 });
+  try {
+    const ua = req.headers.get("user-agent") || "";
+    if (!ua || /bot|crawl|spider|slurp|preview|facebookexternalhit|headless|monitor|curl|wget/i.test(ua)) return ok();
+    const b = JSON.parse((await req.text()).slice(0, 500));
+    const store = String(b.s || ""), kind = String(b.k || ""), lang = String(b.l || "");
+    if (!ID_RE.test(store) || !["route", "tel"].includes(kind) || !LANGS5.includes(lang)) return ok();
+    await init(env);
+    if (!(await env.DB.prepare("SELECT 1 FROM stores WHERE id=? AND published IS NOT NULL").bind(store).first())) return ok();
+    const dev = /iPhone|iPad|iPod/i.test(ua) ? "iPhone" : /Android/i.test(ua) ? "Android" : "その他";
+    await env.DB.prepare("INSERT INTO hits (day,store,kind,lang,dev,n) VALUES (?,?,?,?,?,1) ON CONFLICT(day,store,kind,lang,dev) DO UPDATE SET n=n+1").bind(todayJst(), store, kind, lang, dev).run();
+  } catch (e) { /* 数えられなくても利用者には影響させない */ }
+  return ok();
+}
 
 async function publicData(env) {
   let stores = seed;
@@ -464,6 +483,25 @@ async function api(req, env, url, user, isAdmin) {
     return json({ ok: true });
   }
   if (p === "/api/admin/sheet-backup" && m === "POST") return json({ ok: true, ...(await sheetBackup(env, "手動")) });
+  if (p === "/api/admin/hits" || p === "/api/admin/hits.csv") {
+    const days = Math.max(0, Math.min(3650, parseInt(url.searchParams.get("days") || "30", 10) || 0));
+    const from = days ? new Date(Date.now() + 9 * 3600e3 - (days - 1) * 86400e3).toISOString().slice(0, 10) : "0000-00-00";
+    const rs = (await env.DB.prepare("SELECT day, store, kind, lang, dev, n FROM hits WHERE day >= ? ORDER BY day, store").bind(from).all()).results;
+    if (p.endsWith(".csv")) {
+      const csv = "\uFEFF日付,店舗ID,種類,言語,端末,回数\n" + rs.map((r) => [r.day, r.store, r.kind === "route" ? "経路ボタン" : "電話ボタン", r.lang, r.dev, r.n].join(",")).join("\n");
+      return new Response(csv, { headers: { "content-type": "text/csv; charset=utf-8", "content-disposition": 'attachment; filename="ssmap-button-clicks.csv"' } });
+    }
+    const names = {};
+    for (const r of (await env.DB.prepare("SELECT id, published FROM stores WHERE published IS NOT NULL").all()).results) names[r.id] = JSON.parse(r.published).i18n.ja.heroTitle || r.id;
+    const by = {}, tot = { route: 0, tel: 0 }, lang = {}, dev = {}, daily = {};
+    for (const r of rs) {
+      const o = by[r.store] || (by[r.store] = { id: r.store, title: names[r.store] || r.store, route: 0, tel: 0 });
+      o[r.kind] += r.n; tot[r.kind] += r.n;
+      if (r.kind === "route") { lang[r.lang] = (lang[r.lang] || 0) + r.n; dev[r.dev] = (dev[r.dev] || 0) + r.n; daily[r.day] = (daily[r.day] || 0) + r.n; }
+    }
+    const since = (await env.DB.prepare("SELECT MIN(day) d FROM hits").first()).d || "";
+    return json({ days, since, total: tot, stores: Object.values(by).sort((a, b) => b.route - a.route), lang, dev, daily });
+  }
   if (p === "/api/admin/apply-next" && m === "POST") {
     try { return json({ ok: true, ...(await applyNext(env, user)) }); } catch (e) { return json({ error: e.message }, 400); }
   }
