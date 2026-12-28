@@ -322,10 +322,12 @@ body.printmode .pv-bar span{ color:#fbf3e7; font-size:12px; }
   @page{ size:A4; margin:8mm; }
   *{ -webkit-print-color-adjust:exact; print-color-adjust:exact; }
   html,body{ background:#fff !important; }
-  body{ padding:0 !important; zoom:1.0; }
+  body{ padding:0 !important; zoom:.92; }
   .lang-bar,.sticky-cta,.pv-bar{ display:none !important; }
   .app-shell{ padding-top:0 !important; padding-bottom:0 !important; box-shadow:none !important; min-height:0 !important; }
-  .menu-card,.info-row,.coupon,.tag-grid > *{ break-inside:avoid; page-break-inside:avoid; }
+  .sec-menu,.sec-info{ break-before:page; page-break-before:always; }
+  .section-heading{ break-after:avoid; page-break-after:avoid; }
+  .menu-card,.info-row,.coupon,.tag-grid > *,.menu-photo,.info-photo,.hero,.menu-head,.sec-head{ break-inside:avoid; page-break-inside:avoid; }
 }
 </style>
 </head>
@@ -500,7 +502,7 @@ function renderStore(store){
 
     <div class="divider"></div>
 
-    <section class="section">
+    <section class="section sec-menu">
       <h2 class="section-heading"><small>${esc(u.sectionMenu)}</small> <span>${esc(u.menuHeading)}</span></h2>
       ${store.menuImage ? `<div class="menu-photo" style="background-image:url('${store.menuImage}');background-size:cover;background-position:center;"></div>` : ""}
       ${t.menu && t.menu.length ? `
@@ -512,7 +514,7 @@ function renderStore(store){
 
     <div class="divider"></div>
 
-    <section class="section">
+    <section class="section sec-info">
       <h2 class="section-heading"><small>${esc(u.sectionInfo)}</small></h2>
       <div class="info-card">
         ${store.interiorImage ? `<div class="info-photo" style="background-image:url('${store.interiorImage}');background-size:cover;background-position:center;"></div>` : ""}
