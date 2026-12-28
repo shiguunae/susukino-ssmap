@@ -311,6 +311,22 @@ button { font-family: inherit; }
 
 a:focus-visible, button:focus-visible{ outline: 2px solid var(--amber); outline-offset: 2px; }
 @media (prefers-reduced-motion: reduce){ * { transition: none !important; } }
+/* 紙に印刷する（?print=1）。画面の見た目をそのままA4に収める */
+.pv-bar{ display:none; }
+body.printmode .sticky-cta{ display:none; }
+body.printmode .app-shell{ padding-bottom: 80px; }
+body.printmode .pv-bar{ display:flex; position:fixed; left:0; right:0; bottom:0; z-index:90; gap:10px; align-items:center; justify-content:center; padding:12px; background:#211512; box-shadow:0 -2px 12px rgba(0,0,0,.4); }
+body.printmode .pv-bar button{ background:var(--amber,#E8A33D); color:#211512; border:0; border-radius:10px; padding:11px 22px; font:inherit; font-weight:700; font-size:15px; }
+body.printmode .pv-bar span{ color:#fbf3e7; font-size:12px; }
+@media print{
+  @page{ size:A4; margin:8mm; }
+  *{ -webkit-print-color-adjust:exact; print-color-adjust:exact; }
+  html,body{ background:#fff !important; }
+  body{ padding:0 !important; zoom:1.5; }
+  .lang-bar,.sticky-cta,.pv-bar{ display:none !important; }
+  .app-shell{ padding-top:0 !important; padding-bottom:0 !important; box-shadow:none !important; min-height:0 !important; }
+  .menu-card,.info-row,.coupon,.tag-grid > *{ break-inside:avoid; page-break-inside:avoid; }
+}
 </style>
 </head>
 <body>
@@ -409,6 +425,21 @@ function renderTagGrid(store, lang){
     </div>`).join("");
 }
 
+function applyPrintMode(){
+  if(!/[?&]print=1/.test(location.search)) return;
+  document.body.classList.add("printmode");
+  document.querySelectorAll("img").forEach(i => { i.loading = "eager"; });
+  if(!document.getElementById("pvBar")){
+    const b = document.createElement("div");
+    b.id = "pvBar"; b.className = "pv-bar";
+    b.innerHTML = '<button type="button" id="pvBtn">この画面を印刷（A4）</button><span>言語は上のボタンで切り替えられます</span>';
+    document.body.appendChild(b);
+    document.getElementById("pvBtn").addEventListener("click", () => {
+      const imgs = [...document.querySelectorAll("img")].filter(i => !i.complete);
+      Promise.all(imgs.map(i => new Promise(r => { i.onload = i.onerror = r; }))).then(() => window.print());
+    });
+  }
+}
 function renderStore(store){
   currentStore = store;
   const t = store.i18n[currentLang] || store.i18n.ja;
@@ -536,6 +567,7 @@ function renderStore(store){
       if (sid) navigator.sendBeacon("/api/hit", JSON.stringify({ s: sid, k: kind, l: currentLang }));
     } catch (e) {}
   };
+  applyPrintMode();
   document.getElementById("mapsBtn").addEventListener("click", () => {
     countHit("route");
     window.open(mapUrl, "_blank", "noopener");
