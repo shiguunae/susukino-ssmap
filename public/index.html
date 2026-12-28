@@ -319,13 +319,19 @@ body.printmode .pv-bar{ display:flex; position:fixed; left:0; right:0; bottom:0;
 body.printmode .pv-bar button{ background:var(--amber,#E8A33D); color:#211512; border:0; border-radius:10px; padding:11px 22px; font:inherit; font-weight:700; font-size:15px; }
 body.printmode .pv-bar span{ color:#fbf3e7; font-size:12px; }
 @media print{
-  @page{ size:A4; margin:8mm; }
   *{ -webkit-print-color-adjust:exact; print-color-adjust:exact; }
   html,body{ background:#fff !important; }
   body{ padding:0 !important; zoom:.92; }
   .lang-bar,.sticky-cta,.pv-bar{ display:none !important; }
   .app-shell{ padding-top:0 !important; padding-bottom:0 !important; box-shadow:none !important; min-height:0 !important; }
   .sec-menu,.sec-info{ break-before:page; page-break-before:always; }
+  body.land .app-shell{ max-width:none; width:100%; column-count:3; column-gap:7mm; column-fill:auto; }
+  body.land{ zoom:.64; }
+  body.land .sec-menu,body.land .sec-info{ break-before:column; }
+  body.land .divider{ display:none; }
+  body.land .hero{ height:260px; }
+  body.land .menu-photo,body.land .info-photo{ aspect-ratio:2.4 / 1; }
+  body.land .footer-space{ display:none; }
   .section-heading{ break-after:avoid; page-break-after:avoid; }
   .menu-card,.info-row,.coupon,.tag-grid > *,.menu-photo,.info-photo,.hero,.menu-head,.sec-head{ break-inside:avoid; page-break-inside:avoid; }
 }
@@ -434,12 +440,18 @@ function applyPrintMode(){
   if(!document.getElementById("pvBar")){
     const b = document.createElement("div");
     b.id = "pvBar"; b.className = "pv-bar";
-    b.innerHTML = '<button type="button" id="pvBtn">この画面を印刷（A4）</button><span>言語は上のボタンで切り替えられます</span>';
+    b.innerHTML = '<button type="button" id="pvBtn">A4 縦で印刷（3ページ）</button><button type="button" id="pvBtnL">A4 横で印刷（1枚）</button><span>言語は上のボタンで切り替えられます</span>';
     document.body.appendChild(b);
-    document.getElementById("pvBtn").addEventListener("click", () => {
+    const go = (land) => {
+      document.body.classList.toggle("land", land);
+      let st = document.getElementById("pvPage");
+      if(!st){ st = document.createElement("style"); st.id = "pvPage"; document.head.appendChild(st); }
+      st.textContent = land ? "@page{size:A4 landscape;margin:6mm}" : "@page{size:A4 portrait;margin:8mm}";
       const imgs = [...document.querySelectorAll("img")].filter(i => !i.complete);
       Promise.all(imgs.map(i => new Promise(r => { i.onload = i.onerror = r; }))).then(() => window.print());
-    });
+    };
+    document.getElementById("pvBtn").addEventListener("click", () => go(false));
+    document.getElementById("pvBtnL").addEventListener("click", () => go(true));
   }
 }
 function renderStore(store){
