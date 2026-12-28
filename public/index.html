@@ -324,6 +324,21 @@ body.printmode .pv-bar span{ color:#fbf3e7; font-size:12px; }
   body{ padding:0 !important; zoom:.92; }
   .lang-bar,.sticky-cta,.pv-bar{ display:none !important; }
   .app-shell{ padding-top:0 !important; padding-bottom:0 !important; box-shadow:none !important; min-height:0 !important; }
+  /* 手書きしやすいよう、写真以外の色ベタ（濃い背景・赤）は白＋枠線にする */
+  .app-shell,.section,.coupon-wrap,.site-logo,.footer-logo{ background:#fff !important; }
+  .coupon{ background:#fff !important; border:1.5px solid #222; box-shadow:none !important; }
+  .coupon::before{ background:#fff !important; border:1.5px solid #222; }
+  .coupon-stub{ background:#fff !important; color:#111 !important; border-right:1.5px dashed #222; }
+  .coupon-main::before{ border-left:0 !important; }
+  .coupon-main-text,.coupon-note,.coupon-expiry{ color:#111 !important; }
+  .stat-chip{ background:#fff !important; border:1px solid #444; }
+  .stat-chip .label,.stat-chip .value{ color:#111 !important; }
+  .menu-badge,.menu-card.signature .menu-badge{ background:#fff !important; color:#111 !important; border:1.5px solid #333; }
+  .menu-card.signature{ background:#fff !important; }
+  .tag-item .icon{ background:#fff !important; border:1px solid #666; }
+  .hero-tag,.hero-badge-24{ background:#fff !important; color:#111 !important; border:1px solid #333 !important; box-shadow:none !important; }
+  .hero.no-photo{ background:#fff !important; border:1px solid #333; }
+  .hero.no-photo *{ color:#111 !important; }
   .sec-menu,.sec-info{ break-before:page; page-break-before:always; }
   body.land .app-shell{ max-width:none; width:100%; column-count:3; column-gap:7mm; column-fill:auto; }
   body.land{ zoom:.64; }
