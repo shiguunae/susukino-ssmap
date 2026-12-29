@@ -505,7 +505,7 @@ function renderStore(store){
       </div>
     </header>
 
-    <div class="coupon-wrap">
+    ${(t.couponMain || "").trim() ? `<div class="coupon-wrap">
       <div class="coupon">
         <div class="coupon-stub">${esc(u.couponStub)}</div>
         <div class="coupon-main">
@@ -514,7 +514,7 @@ function renderStore(store){
           <span class="coupon-expiry">${esc(t.couponExpiry)}</span>
         </div>
       </div>
-    </div>
+    </div>` : ""}
 
     <section class="section">
       <h2 class="section-heading"><small>${esc(u.sectionPoint)}</small></h2>

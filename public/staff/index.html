@@ -64,7 +64,7 @@ ${CUR.status==="scheduled"?`<div class="msg info">承認済みです。次号の
 ${inp("heroTitle","店名","")}${inp("heroKana","ふりがな（カタカナ）","")}
 ${inp("heroSub","紹介文","2行にしたいときは改行できます",{ta:1})}</div>
 <div class="card"><h2>クーポン・料金</h2>
-${inp("couponMain","クーポン内容","例: ドリンク1杯無料")}<div class="row"><div>${inp("couponNote","クーポン条件","なければ空欄")}</div><div><label>クーポン有効期限（変更できません）</label><div style="padding:9px 12px;background:#f1f1f1;border-radius:8px;color:#555">${esc(CUR.expiryNow||"（新規掲載店は承認時に自動設定されます）")}</div><div class="sub">有効期限は、次号の更新時に管理者が全店舗まとめて変更します。</div></div></div>
+${inp("couponMain","クーポン内容（クーポンを付けない場合は空欄）","例: ドリンク1杯無料")}<div class="row"><div>${inp("couponNote","クーポン条件","なければ空欄")}</div><div><label>クーポン有効期限（変更できません）</label><div style="padding:9px 12px;background:#f1f1f1;border-radius:8px;color:#555">${esc(CUR.expiryNow||"（新規掲載店は承認時に自動設定されます）")}</div><div class="sub">有効期限は、次号の更新時に管理者が全店舗まとめて変更します。</div></div></div>
 ${inp("budgetValue","予算目安","例: 4,000円～5,000円")}</div>
 <div class="card"><h2>お支払い・設備</h2>${pay("card","カード",pc)}${pay("emoney","電子マネー",pe)}${pay("qr","QRコード決済",pq)}
 <div class="row"><div>${inp("smokeText","喫煙可否","",{list:"smokes"})}</div><div>${inp("privateRoom","個室","",{list:"rooms"})}</div></div>
